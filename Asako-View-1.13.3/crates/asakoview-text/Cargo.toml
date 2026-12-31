@@ -1,0 +1,27 @@
+[package]
+name = "asakoview-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# 与原工作区锁定版本一致，使用完整 CSS Syntax 词法和规则恢复。
+cssparser = "=0.38.0"
+asakoview-core.workspace = true
+anyhow.workspace = true
+encoding_rs.workspace = true
+pulldown-cmark.workspace = true
+unicase.workspace = true
+granit-parser = { version = "3", default-features = false }
+unicode-general-category.workspace = true
+roxmltree.workspace = true
+quick-xml = { version = "0.41", features = ["escape-html"] }
+ratex-parser.workspace = true
+ratex-layout.workspace = true
+ratex-types.workspace = true
+ratex-svg.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+asakoview-image = { path = "../asakoview-image" }

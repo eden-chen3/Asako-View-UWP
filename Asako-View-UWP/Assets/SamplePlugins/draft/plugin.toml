@@ -1,0 +1,22 @@
+api = 2
+id = "draft"
+name = "Draft · 二维图纸"
+version = "1.0.0"
+author = "AsakoView"
+description = "离线查看文本 DXF 的直线、圆、圆弧和直段轻量多段线。可切换图层、两点测距，内置相机图纸示例。"
+launcher = "view:drawing"
+icon = "M3 3H21V21H3ZM3 16L16 3M9 21L21 9M7 12L9 14M11 8L13 10M15 4L17 6"
+
+[[views]]
+id = "drawing"
+title = "Draft · DXF"
+page = "index.html"
+extensions = ["dxf"]
+
+[[views]]
+id = "layers"
+title = "Draft · Layers"
+page = "index.html"
+location = "sidebar"
+dock = "right"
+width = 280

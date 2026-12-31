@@ -1,0 +1,33 @@
+[package]
+name = "asakoview-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+heifer.workspace = true
+jxl-oxide.workspace = true
+# 使用同一套渲染器和分配器的错误类型，不从英文异常文本猜测“不支持”。
+jxl-grid = "=0.6.2"
+jxl-render = "=0.12.4"
+# 与 heifer 锁定的子包相同；用类型区分未实现的 HEVC 特性和码流损坏。
+heifer-hevc-dec = "=1.12.0"
+asakoview-core.workspace = true
+roxmltree.workspace = true
+# 中文字体往往有十几 MiB。逐字回退只映射所需页，不为每个标签读一整份字体。
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+image = { workspace = true, features = ["png", "jpeg", "webp", "bmp", "tiff", "ico", "gif", "pnm", "tga", "qoi", "hdr", "dds", "ff", "exr"] }
+kamadak-exif = "0.6"
+bytemuck = "1"
+memmap2 = "0.9"
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+rayon = "1"
+webp = { version = "0.3", default-features = false }
+ab_glyph = "0.2"
+tempfile.workspace = true
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }

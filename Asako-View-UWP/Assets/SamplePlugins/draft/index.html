@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Draft · DXF</title>
+<style>
+:root {
+  color-scheme:light;
+  --canvas:#ece9e2; --chrome:#f4f2ec; --surface:#faf9f5; --elevated:#fff;
+  --line:#e2ddd2; --ink:#1e1d1a; --muted:#6a655d; --accent:#2b627a; --soft:#e3eef3;
+  --signal:#b55020;
+  font:14px/1.45 "Segoe UI","Microsoft YaHei UI","Yu Gothic UI",sans-serif;
+}
+:root.dark { color-scheme:dark; --signal:#ffb67f }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; height:100vh; background:var(--surface); color:var(--ink); user-select:none; display:flex }
+section { flex:1; display:flex; flex-direction:column; min-width:0 }
+header,footer,button,nav,.summary,.stats { display:flex; align-items:center; flex:none; gap:8px }
+header,footer { padding:0 14px }
+header { height:52px; border-bottom:1px solid var(--line); gap:5px }
+svg { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+.brand { color:var(--accent); width:23px; height:23px }
+b { font-size:17px; font-weight:650; letter-spacing:-.02em }
+.rule { width:1px; height:18px; margin:0 8px; background:var(--line) }
+.name { min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; unicode-bidi:plaintext }
+button { border:0; padding:0 9px; height:34px; border-radius:7px; background:transparent; font:inherit; color:inherit; cursor:pointer; justify-content:center }
+button:disabled { opacity:.45; cursor:default }
+button:hover:enabled { background:var(--chrome) }
+button[aria-pressed=true],#open { background:var(--soft); color:color-mix(in srgb,var(--accent),var(--ink) 16%); font-weight:600 }
+button[aria-pressed=true]:hover,#open:hover { background:color-mix(in srgb,var(--soft),var(--accent) 12%) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+#help { color:var(--muted); width:32px }
+#info { width:min(400px,92vw); color:var(--ink); background:var(--elevated); border:1px solid var(--line); padding:16px; border-radius:12px; line-height:1.7; box-shadow:0 6px 22px #14263c1d }
+#info button { margin:12px 0 0 auto; background:var(--soft); color:var(--accent) }
+main { position:relative; flex:1; min-height:0; overflow:hidden; background:color-mix(in srgb,var(--surface),var(--soft) 36%) }
+canvas { width:100%; height:100%; display:block; cursor:grab; touch-action:none }
+canvas.measuring { cursor:crosshair }
+canvas:active { cursor:grabbing }
+#status:not(:empty) {
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:max-content; max-width:92%; padding:15px 18px;
+  background:var(--elevated); border:1px solid var(--line); border-radius:10px; overflow-wrap:anywhere;
+}
+#result:not(:empty) { position:absolute; top:14px; left:50%; transform:translateX(-50%); padding:7px 12px; background:var(--elevated); border:1px solid var(--line); border-radius:8px; color:var(--signal); font-weight:600; pointer-events:none }
+footer { height:42px; color:var(--muted); font-size:13px; border-top:1px solid var(--line); justify-content:space-between }
+.stats { gap:5px }
+output, .count { color:var(--ink); font:14px Consolas,monospace }
+#warning { color:var(--signal); margin-left:5px }
+#hint { flex:1; text-align:center }
+nav { gap:0; color:var(--ink) }
+nav button { width:32px; height:30px }
+#zoom { width:64px }
+aside { min-width:0; width:100%; padding:14px 10px; overflow-y:auto }
+section:not([hidden]) + aside { width:min(42%,280px); border-left:1px solid var(--line) }
+#drawingName { padding:0 8px; font-weight:600 }
+.summary { justify-content:space-between; color:var(--muted); padding-left:8px; margin:5px 0 10px; font-size:13px }
+#all { color:var(--accent) }
+#layerRows button { width:100%; min-height:40px; height:auto; padding:8px; gap:10px; text-align:left; margin-top:2px; font-weight:400; color:var(--ink); background:transparent }
+#layerRows button:hover { background:var(--chrome) }
+#layerRows button[aria-pressed=false] { opacity:.6 }
+#layerRows [aria-pressed=true] .off,#layerRows [aria-pressed=false] .on { display:none }
+#layerRows .name { white-space:normal; overflow-wrap:anywhere }
+.dot { width:10px; height:10px; border-radius:2px; flex:none }
+.count,#layerRows svg { color:var(--muted) }
+@media (max-width:760px) {
+  #hint,header button span { display:none }
+  footer,header { padding:0 9px }
+  header { gap:2px }
+}
+@media (max-width:460px) {
+  header b,.brand,.rule { display:none }
+  button { padding:0 6px }
+  footer { font-size:12px; padding:0 6px }
+  nav button { width:25px }
+  #zoom { width:50px }
+  #warning span { display:none }
+  #warning::before { content:"⚠ " }
+}
+@media (max-width:310px) { header #filename,footer #statsLabel,#zoom { display:none } }
+@media (max-height:260px) { header,footer { height:34px } }
+</style>
+</head>
+<body>
+<section hidden>
+  <header>
+    <svg class="brand" viewBox="0 0 24 24"><path d="M3 3H21V21H3ZM3 16L16 3M9 21L21 9M7 12L9 14M11 8L13 10M15 4L17 6"/></svg>
+    <b>Draft</b><i class="rule"></i>
+    <div class="name" id="filename"></div>
+    <button id="help" popovertarget="info" data-tip="help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg></button>
+    <button id="measure" aria-pressed="false" data-tip="measure">
+      <svg viewBox="0 0 24 24"><path d="m2 16 14-14 6 6-14 14Zm5-5 3 3m1-7 2 2m2-6 3 3"/></svg><span data-word="measure"></span>
+    </button>
+    <button id="layers" aria-pressed="false" data-tip="layers">
+      <svg viewBox="0 0 24 24"><path d="m12 3-10 5 10 5 10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span data-word="layers"></span>
+    </button>
+    <input type="file" id="picker" accept=".dxf" hidden>
+    <button id="open" data-tip="open">
+      <svg viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v3M3 19l3-8h16l-3 8Z"/></svg><span data-word="open"></span>
+    </button>
+    <div popover id="info"><b data-word="help"></b><div data-word="scope"></div><div data-word="limits"></div>
+      <button popovertarget="info" data-word="close"></button>
+    </div>
+  </header>
+  <main>
+    <canvas tabindex="0"></canvas>
+    <div id="result" role="status"></div>
+    <div id="status" role="status"></div>
+  </main>
+  <footer>
+    <div class="stats">
+      <span id="statsLabel" data-word="visible"></span><output id="visible">0</output>/<output id="entities">0</output>
+      <div id="warning" hidden><span data-word="skipped"></span> <strong id="skipped"></strong></div>
+    </div>
+    <span class="name" id="hint"></span>
+    <nav>
+      <button id="minus" data-tip="minus"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button id="zoom" data-tip="fit"><output>100%</output></button>
+      <button id="plus" data-tip="plus"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+      <button id="fit" data-tip="fit"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 9h8v6H8Z"/></svg></button>
+    </nav>
+  </footer>
+</section>
+<aside hidden>
+  <div id="drawingName" class="name"></div>
+  <div class="summary"><span id="layerCount"></span><button id="all"></button></div>
+  <div id="layerRows"></div>
+  <template id="layer">
+    <button><i class="dot"></i><span class="name"></span><span class="count"></span>
+      <svg viewBox="0 0 24 24"><path class="on" d="M2 12Q12-2 22 12Q12 26 2 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"/>
+      <path class="off" d="M3 3l18 18M9 6q7-2 13 6l-3 3M5 9l-3 3q6 8 13 6"/></svg>
+    </button>
+  </template>
+</aside>
+<script id="geometry">
+"use strict";
+// 每层只保留一条缓存的矢量路径，平移、缩放和开关图层都无需重新解析文件。
+// 用首个点作为局部原点再交给 Path2D，减少大地坐标降为单精度后的细节损失。
+const MAX_SIZE = 16 * 1024 * 1024, TAU = Math.PI * 2;
+function check(valid, reason = "invalid") {
+  if (!valid) throw new Error(reason);
+}
+class Sheet {
+  layers = new Map();
+  total = 0;
+  skipped = 0;
+  points = 0;
+  minX = Infinity;
+  minY = Infinity;
+  maxX = -Infinity;
+  maxY = -Infinity;
+  layer(name, x, y, cost) {
+    this.points += cost;
+    check(++this.total <= 100000 && this.points <= 300000, "large");
+    if (!this.layers.has(name)) {
+      check(this.layers.size < 256, "large");
+      this.layers.set(name, {name, path:new Path2D(), count:0, show:true});
+    }
+    this.x0 ??= x;
+    this.y0 ??= y;
+    const layer = this.layers.get(name);
+    layer.count++;
+    return layer.path;
+  }
+  extend(x, y) {
+    this.minX = Math.min(this.minX, x);
+    this.maxX = Math.max(this.maxX, x);
+    this.minY = Math.min(this.minY, y);
+    this.maxY = Math.max(this.maxY, y);
+  }
+  line(name, xy, closed = false) {
+    const path = this.layer(name, xy[0], xy[1], xy.length / 2);
+    for (let i = 0; i < xy.length; i += 2) {
+      const x = xy[i] - this.x0, y = xy[i+1] - this.y0;
+      if (i) path.lineTo(x, y);
+      else path.moveTo(x, y);
+      this.extend(x, y);
+    }
+    if (closed) path.closePath();
+  }
+  arc(name, cx, cy, r, start = 0, end = 360) {
+    const path = this.layer(name, cx, cy, 1);
+    const x = cx - this.x0, y = cy - this.y0;
+    // DXF 在 Y 朝上坐标系里按逆时针给出角度。越过零度的弧也按实际象限计算边界。
+    if (end < start) end += 360;
+    const point = a => [x + r*Math.cos(a*TAU/360), y + r*Math.sin(a*TAU/360)];
+    path.moveTo(...point(start));
+    path.arc(x, y, r, start*TAU/360, end*TAU/360);
+    this.extend(...point(start));
+    this.extend(...point(end));
+    for (let angle = Math.ceil(start/90)*90; angle < end; angle += 90) this.extend(...point(angle));
+  }
+}
+
+// 文本 DXF 每两行是一个“组码、值”对。仅处理 ENTITIES 模型空间，不展开块、
+// 外部参照或二进制内容。未支持的实体按整体跳过，不用直线伪造弧形边。
+const numeric = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const number = value => numeric.test(value) ? Number(value) : NaN;
+const finite = n => Number.isFinite(n) && Math.abs(n) <= 1e12;
+class Dxf {
+  sheet = new Sheet();
+  decoder = new TextDecoder();
+  rest = "";
+  code = null;
+  section = "";
+  done = false;
+  entity = null;
+  append(bytes, last) {
+    const text = this.rest + this.decoder.decode(bytes, {stream:!last});
+    check(!text.includes("\0"));
+    let i = 0, end;
+    while ((end = text.indexOf("\n", i)) !== -1) {
+      this.line(text.slice(i, end));
+      i = end + 1;
+    }
+    this.rest = text.slice(i);
+    check(this.rest.length <= 65536);
+    if (last && this.rest) this.line(this.rest);
+  }
+  line(line) {
+    check(line.length <= 65536);
+    const value = line.trim();
+    if (this.code === null) {
+      if (!value) return;
+      check(/^\d{1,4}$/.test(value));
+      this.code = Number(value);
+    } else {
+      this.pair(this.code, value);
+      this.code = null;
+    }
+  }
+  pair(code, value) {
+    if (code === 999) return;
+    if (code === 0) {
+      if (this.entity) this.flush();
+      this.entity = null;
+      if (value === "SECTION") this.section = "?";
+      else if (value === "ENDSEC") {
+        if (this.section === "ENTITIES") this.done = true;
+        this.section = "";
+      } else if (this.section === "ENTITIES") {
+        this.entity = {kind:value, name:"0", xy:[], valid:true};
+      }
+    } else if (this.section === "?") {
+      check(code === 2);
+      this.section = value;
+    } else if (this.entity) {
+      const e = this.entity;
+      if (code === 8) {
+        // 层名仅作显示。剔除控制字符，保证截断后的 256 个名称连同状态也小于 64 KiB。
+        e.name = value.replace(/[\x00-\x1f]/g,"") || "0";
+      }
+      else if (e.kind === "LWPOLYLINE" && (code === 10 || code === 20)) {
+        check(e.xy.length < 600000, "large");
+        e.valid &&= code === (e.xy.length % 2 ? 20 : 10);
+        e.xy.push(number(value));
+      } else if (code === 42 || code === 67 || code === 210 || code === 220) {
+        e.valid &&= number(value) === 0;
+      } else if (code === 230) e.valid &&= number(value) === 1;
+      else if (code < 100) e[code] = number(value);
+    }
+  }
+  flush() {
+    const e = this.entity, x = e[10], y = e[20], r = e[40];
+    if (e.valid && e.kind === "LINE" && [x,y,e[11],e[21]].every(finite)
+        && (e[30] ?? 0) === (e[31] ?? 0)) {
+      this.sheet.line(e.name, [x,y,e[11],e[21]]);
+    } else if (e.valid && e.kind === "LWPOLYLINE" && e.xy.length >= 4
+        && e.xy.length === e[90]*2 && e.xy.every(finite)) {
+      this.sheet.line(e.name, e.xy, !!(e[70] & 1));
+    } else if (e.valid && [x,y,r].every(finite) && r > 0 && e.kind === "CIRCLE") {
+      this.sheet.arc(e.name, x, y, r);
+    } else if (e.valid && [x,y,r].every(finite) && r > 0 && e.kind === "ARC"
+        && [e[50],e[51]].every(a => a >= 0 && a <= 360) && e[50] !== e[51]
+        && !(e[50] === 360 && e[51] === 0)) {
+      this.sheet.arc(e.name, x, y, r, e[50], e[51]);
+    } else this.sheet.skipped++;
+  }
+  finish() {
+    check(this.done && this.code === null && !this.section);
+    return this.sheet;
+  }
+}
+
+// 原创相机正视图。机身、镜片、叶片、控件与辅助线可分别隐藏。
+// 圆角轮廓也只由直线与圆弧组成，演示和真实文件共用同一条绘制路径。
+function camera() {
+  const sheet = new Sheet();
+  const body = "01   BODY", lens = "02   LENS", iris = "03   IRIS", knobs = "04   CONTROLS", axes = "05   AXES";
+  const line = (layer, ...xy) => sheet.line(layer, xy);
+  const arc = (...args) => sheet.arc(...args);
+  const box = (layer,x,y,w,h,r) => {
+    line(layer,x+r,y,x+w-r,y); line(layer,x+r,y+h,x+w-r,y+h);
+    line(layer,x,y+r,x,y+h-r); line(layer,x+w,y+r,x+w,y+h-r);
+    arc(layer,x+w-r,y+r,r,270,360); arc(layer,x+w-r,y+h-r,r,0,90);
+    arc(layer,x+r,y+h-r,r,90,180); arc(layer,x+r,y+r,r,180,270);
+  };
+  box(body,-94,-48,172,101,7);
+  box(body,-92,-46,168,97,5);
+  line(body,-92,-37,-24,-37); line(body,24,-37,76,-37);
+  line(body,-92,29,-33,29); line(body,33,29,76,29);
+  box(body,-86,-32,28,56,4);
+  for (let j = -82; j <= -61; j += 3) line(body,j,-28,j,20);
+  [44,42.8,39,35,33.5,26,24.5].forEach(r => arc(lens,0,0,r));
+  const polar = (a,r) => [Math.cos(a)*r, Math.sin(a)*r];
+  for (let i = 0; i < 96; i++) {
+    const a = i*TAU/96;
+    line(lens,...polar(a,35.2),...polar(a,i%4 ? 36.8 : 38.7));
+  }
+  for (let i = 0; i < 8; i++) {
+    const a = i*TAU/8;
+    line(iris,...polar(a,12),...polar(a+TAU/8,12),...polar(a+1.51,24.5));
+  }
+  box(knobs,-76,53,27,7,1);
+  box(knobs,-72,60,19,3,1);
+  box(knobs,43,53,24,6,1);
+  for (let i = 0; i < 10; i++) line(knobs,46+i*2,54,46+i*2,58);
+  box(knobs,-84,33,35,14,2);
+  for (let i = 0; i < 4; i++) line(knobs,-81,36+i*2.5,-52,36+i*2.5);
+  box(knobs,44,32,24,16,2);
+  box(knobs,47,35,18,10,1);
+  arc(knobs,56,17,4); arc(knobs,56,17,2.4);
+  for (const x of [-86,70]) {
+    arc(knobs,x,-41.5,1.8);
+    line(knobs,x-1.1,-42.6,x+1.1,-40.4);
+  }
+  for (let i = -6; i <= 6; i++) {
+    line(axes,i*9-3,0,i*9+3,0);
+    line(axes,0,i*9-3,0,i*9+3);
+  }
+  return sheet;
+}
+</script>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const host = window.chrome?.webview;
+const words = {
+  sample:["相机 · 示例","相機 · 範例","Camera · Sample","カメラ · サンプル"],
+  open:["打开 DXF","開啟 DXF","Open DXF","DXF を開く"],
+  measure:["测距","測距","Measure","距離を測る"],
+  layers:["图层","圖層","Layers","レイヤー"],
+  all:["全部显示","全部顯示","Show all","すべて表示"],
+  none:["全部隐藏","全部隱藏","Hide all","すべて非表示"],
+  empty:["请先打开一张 Draft 图纸","請先開啟一張 Draft 圖紙","Open a Draft drawing first","Draft で図面を開いてください"],
+  visible:["可见","可見","Visible","表示中"],
+  skipped:["跳过","略過","Skipped","除外"],
+  help:["支持范围","支援範圍","Supported DXF","対応範囲"],
+  close:["关闭","關閉","Close","閉じる"],
+  scope:[
+    "仅预览文本 DXF 模型空间中的 LINE、CIRCLE、ARC 和直段 LWPOLYLINE。跳过图块、文字、标注等不支持或无效的实体。测距结果为图纸坐标单位。",
+    "僅預覽文字 DXF 模型空間中的 LINE、CIRCLE、ARC 和直段 LWPOLYLINE。略過圖塊、文字、標註等不支援或無效的實體。測距結果為圖紙座標單位。",
+    "Text DXF model space only: LINE, CIRCLE, ARC and straight LWPOLYLINE. Invalid and unsupported entities such as blocks, text and dimensions are skipped. Distances use drawing units.",
+    "テキスト DXF のモデル空間の LINE、CIRCLE、ARC、直線のみの LWPOLYLINE に対応。ブロック、文字、寸法などの未対応・無効な要素は除外します。距離は図面の座標単位です。"],
+  limits:["上限 16 MiB、10 万个实体、30 万个顶点、256 层。","上限 16 MiB、10 萬個實體、30 萬個頂點、256 層。","Limits: 16 MiB, 100,000 entities, 300,000 vertices, 256 layers.","上限：16 MiB、10 万要素、30 万頂点、256 レイヤー。"],
+  invalid:["未找到有效的文本 DXF 图纸。","找不到有效的文字 DXF 圖紙。","Not a valid text DXF drawing.","有効なテキスト DXF 図面ではありません。"],
+  unsupported:["没有可预览的实体。","沒有可預覽的實體。","No supported entities.","表示可能な要素がありません。"],
+  failed:["无法读取图纸，请重新打开。","無法讀取圖紙，請重新開啟。","Could not read the drawing. Reopen the file.","読み込みに失敗しました。開き直してください。"],
+  loading:["正在读取","正在讀取","Loading","読み込み中"],
+  pan:["拖动平移 · 滚轮缩放","拖曳平移 · 滾輪縮放","Drag to pan · Scroll to zoom","ドラッグで移動 · ホイールで拡大・縮小"],
+  start:["点击起点","點擊起點","Pick a start point","始点を選択"],
+  end:["点击终点","點擊終點","Pick an end point","終点を選択"],
+  units:["图纸单位","圖紙單位","drawing units","図面単位"],
+  fit:["适应窗口","符合視窗","Fit drawing","全体表示"],
+  minus:["缩小","縮小","Zoom out","縮小"],
+  plus:["放大","放大","Zoom in","拡大"],
+};
+let lang = 0, dark = false, sheet, filename = "", statusKey = "", progress = "";
+const t = key => words[key][lang];
+const colors = () => dark
+  ? ["#b2dffa","#53cece","#ffb573","#adacee","#7b95ac","#e788a6","#96d4a5"]
+  : ["#265979","#047d82","#b3491d","#6c5790","#7893aa","#b73f6b","#497b44"];
+function labels() {
+  $("#filename").title = $("#filename").textContent = filename || t("sample");
+  $("#warning").title = t("scope");
+  $("#hint").textContent = t(!measuring ? "pan" : from && !to ? "end" : "start");
+  if (!measuring || !from) $("#result").textContent = measuring ? t("start") : "";
+  $("#status").textContent = statusKey ? t(statusKey) + progress : "";
+}
+function appearance({language = navigator.language, colors:theme}) {
+  const root = document.documentElement;
+  root.lang = language;
+  lang = language.startsWith("zh") ? (/TW|HK|Hant/.test(language) ? 1 : 0) : language.startsWith("ja") ? 3 : 2;
+  for (const [key, value] of Object.entries(theme || {})) root.style.setProperty("--"+key, value);
+  const [r,g,b] = (theme?.surface || "#faf9f5").slice(1).match(/../g).map(v => parseInt(v,16));
+  dark = .21*r + .72*g + .07*b < 128;
+  root.classList.toggle("dark",dark);
+  document.querySelectorAll("[data-word]").forEach(el => el.textContent = t(el.dataset.word));
+  document.querySelectorAll("[data-tip]").forEach(el => {
+    el.title = t(el.dataset.tip);
+    el.setAttribute("aria-label",el.title);
+  });
+  labels();
+}
+
+// 主画布保存真实图层，侧栏只回传完整的可见位图。切签时用每张图独立的 key
+// 排除旧侧栏状态；即便两次点击之间宿主合帧，也不会因为漏掉一次增量而翻转错层。
+let key, panel, isSidebar = false;
+// UTF-16 截断可能留下半个代理对，此类字符串无法通过宿主的 JSON 解码。
+const shortName = (s,n) => s.slice(0,n).replace(/[\ud800-\udbff]$/,"");
+function snapshot() {
+  if (!sheet?.total) return null;
+  return {key, filename:shortName(filename,260),
+    names:Array.from(sheet.layers.values(), layer => [shortName(layer.name,52),layer.count]),
+    visible:Array.from(sheet.layers.values(), layer => layer.show)};
+}
+function publish() {
+  const data = snapshot();
+  $("#visible").textContent = (data?.names || []).reduce((n, row, i) => n + (data.visible[i] ? row[1] : 0),0);
+  if (host) host.postMessage({type:"share", data});
+  else layerList(data);
+  redraw();
+}
+function applyLayers(data) {
+  if (!sheet || data?.key !== key || data.visible.length !== sheet.layers.size) return;
+  let i = 0, changed = false;
+  for (const layer of sheet.layers.values()) {
+    const show = data.visible[i++];
+    if (layer.show !== show) { layer.show = show; changed = true; }
+  }
+  if (changed) publish();
+}
+function toggleLayer(index) {
+  const allOn = panel.visible.every(Boolean);
+  panel.visible = panel.visible.map((on,i) => index == null ? !allOn : index === i ? !on : on);
+  layerList(panel);
+  if (host) host.postMessage({type:"share",data:{key:panel.key, visible:panel.visible}});
+  else applyLayers(panel);
+}
+function layerList(data) {
+  const rows = $("#layerRows"), palette = colors();
+  // 只有切换图纸才重建列表，更新勾选时保留滚动、键盘焦点。
+  if (panel?.key !== data?.key) {
+    rows.replaceChildren();
+    data?.names.forEach(([name,count],i) => {
+      const row = $("#layer").content.firstElementChild.cloneNode(true);
+      row.querySelector(".name").textContent = name;
+      row.querySelector(".count").textContent = count;
+      row.onclick = () => toggleLayer(i);
+      rows.append(row);
+    });
+  }
+  panel = data;
+  $("#drawingName").textContent = data ? data.filename || t("sample") : t("empty");
+  $(".summary").hidden = !data;
+  if (!data) return;
+  $("#all").textContent = t(data.visible.every(Boolean) ? "none" : "all");
+  $("#layerCount").textContent = t("layers")+"  "+data.visible.filter(Boolean).length+"/"+data.visible.length;
+  Array.from(rows.children).forEach((row,i) => {
+    row.setAttribute("aria-pressed",String(data.visible[i]));
+    row.querySelector(".dot").style.background = palette[i%palette.length];
+  });
+}
+$("#all").onclick = () => toggleLayer(null);
+$("#layers").onclick = () => {
+  if (host) host.postMessage({type:"open_view",view:"layers"});
+  else {
+    $("aside").hidden = !$("aside").hidden;
+    $("#layers").ariaPressed = String(!$("aside").hidden);
+  }
+};
+
+// WebView 只读取用户交给本标签的文件。每次等待上一块完成，检查大小和偏移，
+// 防止把变化中的文件拼到一起。无需本机脚本、网络或文件系统权限。
+const CHUNK = 512 * 1024;
+let pending, sequence = 0;
+function read(offset) {
+  return new Promise((resolve,reject) => {
+    const id = String(++sequence);
+    const timer = setTimeout(() => { pending = null; reject(new Error("failed")); },15000);
+    pending = {id, timer, resolve, reject};
+    host.postMessage({type:"read",id,offset,length:CHUNK});
+  });
+}
+function setSheet(next, error = "") {
+  sheet = next;
+  key = crypto.randomUUID();
+  progress = "";
+  statusKey = error || (next && !next.total ? "unsupported" : "");
+  $("#entities").textContent = next?.total || 0;
+  $("#skipped").textContent = next?.skipped || 0;
+  $("#warning").hidden = !next?.skipped;
+  document.querySelectorAll("nav button,#measure,#layers").forEach(b => b.disabled = !next?.total);
+  measure(false);
+  fit();
+  publish();
+}
+async function load(file) {
+  filename = file.name;
+  $("#open").disabled = true;
+  setSheet(null, "loading");
+  try {
+    let offset = 0, size = file.size;
+    const dxf = new Dxf();
+    do {
+      let bytes;
+      if (host) {
+        const data = await read(offset);
+        check(Number.isSafeInteger(data?.size) && data.size >= 0 && (size == null || size === data.size)
+          && data.offset === offset, "failed");
+        size = data.size;
+        check(size <= MAX_SIZE, "large");
+        // atob 每个字符正好对应一个字节。直接填入定长缓冲，避免为每个字节调用回调。
+        const binary = atob(data.base64);
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      } else {
+        check(size <= MAX_SIZE, "large");
+        bytes = new Uint8Array(await file.slice(offset,offset+CHUNK).arrayBuffer());
+      }
+      check(bytes.length === Math.min(size-offset,CHUNK), "failed");
+      offset += bytes.length;
+      dxf.append(bytes, offset === size);
+      progress = size ? " "+Math.floor(offset*100/size)+"%" : "";
+      labels();
+    } while (offset < size);
+    setSheet(dxf.finish());
+  } catch (error) {
+    setSheet(null, error.message === "large" ? "limits" : error.message === "invalid" ? "invalid" : "failed");
+  } finally {
+    $("#open").disabled = false;
+  }
+}
+$("#open").onclick = () => host ? host.postMessage({type:"open"}) : $("#picker").click();
+$("#picker").onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) load(file);
+};
+
+// 视图变换使用逻辑像素。鼠标、测量点和缩放锚点共用正逆变换；
+// 只有画布后台缓冲使用屏幕倍率，窗口或 DPI 变化不会改写图纸中的测量值。
+const canvas = $("canvas");
+let zoom = 1, panX = 0, panY = 0, frame = 0, drag;
+let measuring = false, from, to, cursor;
+function transform() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const dx = sheet.maxX - sheet.minX, dy = sheet.maxY - sheet.minY;
+  const scale = .82 * zoom * Math.min(w/Math.max(dx,1e-12),h/Math.max(dy,1e-12));
+  return {scale,x:w/2 + panX - scale*(sheet.minX + dx/2),y:h/2 + panY + scale*(sheet.minY + dy/2)};
+}
+function world(x,y) {
+  const view = transform();
+  return [(x-view.x)/view.scale, (view.y-y)/view.scale];
+}
+function redraw() {
+  if (!frame && !isSidebar) frame = requestAnimationFrame(draw);
+}
+function draw() {
+  frame = 0;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  const dpr = Math.min(devicePixelRatio,2,Math.sqrt(4e6/(w*h)));
+  const width = Math.round(w*dpr), height = Math.round(h*dpr);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  if (!sheet?.total) return;
+  const {scale,x,y} = transform();
+  // 保证最小网格间距，避免放远时绘制数万条不可分辨的网格线。
+  const step = 22 * 2**(Math.log2(scale)%1);
+  ctx.beginPath();
+  for (let i = x%step; i < w; i += step) { ctx.moveTo(i,0); ctx.lineTo(i,h); }
+  for (let j = y%step; j < h; j += step) { ctx.moveTo(0,j); ctx.lineTo(w,j); }
+  ctx.strokeStyle = dark ? "#a4c9fd18" : "#46709618";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(scale,-scale);
+  ctx.lineJoin = ctx.lineCap = "round";
+  const palette = colors();
+  let i = 0;
+  for (const layer of sheet.layers.values()) {
+    ctx.strokeStyle = palette[i%palette.length];
+    ctx.lineWidth = (i === 0 ? 1.8 : 1.4) / scale;
+    if (layer.show) ctx.stroke(layer.path);
+    i++;
+  }
+  ctx.restore();
+
+  if (!measuring || !from) return;
+  const screen = ([a,b]) => [x+a*scale,y-b*scale];
+  const last = to || cursor || from;
+  ctx.strokeStyle = ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--signal");
+  ctx.beginPath();
+  ctx.moveTo(...screen(from));
+  ctx.lineTo(...screen(last));
+  ctx.setLineDash([5,3]);
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.setLineDash([]);
+  for (const point of [from,last]) {
+    ctx.beginPath(); ctx.arc(...screen(point),4,0,TAU); ctx.fill();
+  }
+  const length = Math.hypot(last[0]-from[0],last[1]-from[1]);
+  $("#result").textContent = length ? Number(length.toPrecision(6))+" "+t("units") : t("end");
+}
+function measure(on) {
+  measuring = on;
+  from = to = cursor = null;
+  canvas.classList.toggle("measuring",on);
+  $("#measure").ariaPressed = String(on);
+  labels();
+  redraw();
+}
+function magnify(factor, dx = 0, dy = 0) {
+  const next = Math.min(128,Math.max(.05,zoom*factor));
+  panX = dx + (panX-dx)*next/zoom;
+  panY = dy + (panY-dy)*next/zoom;
+  zoom = next;
+  $("#zoom output").textContent = Math.round(zoom*100)+"%";
+  $("#minus").disabled = !sheet?.total || zoom <= .05;
+  $("#plus").disabled = !sheet?.total || zoom >= 128;
+  redraw();
+}
+function fit() {
+  panX = panY = 0;
+  zoom = 1;
+  magnify(1);
+}
+canvas.onpointerdown = e => {
+  if (!sheet?.total || !e.isPrimary || e.button !== 0) return;
+  drag = {id:e.pointerId, x:e.offsetX, y:e.offsetY, panX, panY, moved:false};
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove = e => {
+  if (drag?.id === e.pointerId) {
+    const dx = e.offsetX-drag.x, dy = e.offsetY-drag.y;
+    if (drag.moved || Math.hypot(dx,dy) > 3) {
+      drag.moved = true;
+      panX = drag.panX+dx;
+      panY = drag.panY+dy;
+      redraw();
+    }
+  }
+  if (measuring && from && !to) {
+    cursor = world(e.offsetX,e.offsetY);
+    redraw();
+  }
+};
+canvas.onpointerup = e => {
+  if (drag?.id !== e.pointerId || drag.moved || !measuring) return;
+  cursor = world(e.offsetX,e.offsetY);
+  if (from && !to) to = cursor;
+  else { from = cursor; to = null; }
+  labels();
+  redraw();
+};
+canvas.onlostpointercapture = () => drag = null;
+canvas.addEventListener("wheel",e => {
+  if (!sheet?.total) return;
+  e.preventDefault();
+  const delta = e.deltaY*(e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1);
+  magnify(Math.exp(-delta*.0015),e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2);
+}, {passive:false});
+$("#minus").onclick = () => magnify(1/1.25);
+$("#plus").onclick = () => magnify(1.25);
+$("#fit").onclick = $("#zoom").onclick = fit;
+$("#measure").onclick = () => measure(!measuring);
+window.addEventListener("keydown",e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || !sheet?.total) return;
+  const target = {"+":"plus","=":"plus","-":"minus","0":"fit",m:"measure",l:"layers"}[e.key.toLowerCase()];
+  if (target && (!e.repeat || ["plus","minus"].includes(target))) {
+    $("#"+target).click();
+    e.preventDefault();
+  }
+});
+new ResizeObserver(redraw).observe(canvas);
+if (host) {
+  host.addEventListener("message",({data:m}) => {
+    if (m.type === "reply" && pending && pending.id === m.id) {
+      clearTimeout(pending.timer);
+      if (m.error) pending.reject(new Error("failed"));
+      else pending.resolve(m.data);
+      pending = null;
+      return;
+    }
+    if (m.type !== "init" && m.type !== "context") return;
+    isSidebar = m.view === "layers";
+    $("section").hidden = isSidebar;
+    $("aside").hidden = !isSidebar;
+    appearance(m);
+    if (isSidebar) {
+      layerList(m.peer?.view === "drawing" && m.peer.data?.names ? m.peer.data : null);
+      return;
+    }
+    $("#layers").ariaPressed = String(m.peer?.view === "layers");
+    if (m.type === "init") {
+      if (m.file) load(m.file);
+      else setSheet(camera());
+    } else {
+      if (m.peer?.view === "layers") applyLayers(m.peer.data);
+      redraw();
+    }
+  });
+} else {
+  $("section").hidden = false;
+  appearance({});
+  setSheet(camera());
+}
+</script>
+</body>
+</html>

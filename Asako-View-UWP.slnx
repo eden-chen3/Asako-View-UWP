@@ -1,0 +1,10 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="Asako-View-UWP/Asako-View-UWP.vcxproj" Id="b60c1fd9-2e52-4cfa-a2b8-8c46c7e6fe0a">
+    <Deploy />
+  </Project>
+</Solution>

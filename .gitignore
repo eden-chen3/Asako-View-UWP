@@ -1,0 +1,48 @@
+# Visual Studio / MSBuild user state
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Build outputs (repo root and UWP project)
+/x64/
+/x86/
+/ARM/
+/ARM64/
+/AppPackages/
+/bin/
+/obj/
+/Asako-View-UWP/x64/
+/Asako-View-UWP/x86/
+/Asako-View-UWP/ARM/
+/Asako-View-UWP/ARM64/
+/Asako-View-UWP/bin/
+/Asako-View-UWP/obj/
+/Asako-View-UWP/AppPackages/
+/Asako-View-UWP/Generated Files/
+/Asako-View-UWP/Asako-View-UWP/
+
+# Packaged / compiled output
+*.appx
+*.appxbundle
+*.msix
+*.msixbundle
+*.appxupload
+*.msixupload
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.pri
+*.xbf
+*.winmd
+*.obj
+
+# Rust build output
+/rust-ffi/target/
+
+# OS / editor files
+Thumbs.db
+.DS_Store
+*.swp

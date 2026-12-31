@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse · 发布动态</title>
+<style>
+:root {
+  --surface: #f8f9fb; --ink: #25282d; --muted: #646972;
+  --accent: #315f9c; --soft: #e4effb; --line: #d9dce2;
+  font: 14px/1.65 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  color: var(--ink); background: var(--surface); overflow-wrap: anywhere;
+}
+* { box-sizing: border-box; }
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
+[hidden] { display: none !important; }
+header { display: flex; align-items: center; padding: 13px 15px; gap: 5px; border-bottom: 1px solid var(--line); }
+header div { flex: 1; min-width: 0; }
+strong { font-weight: 600; display: block; font-size: 16px; }
+small, time { color: var(--muted); font-size: 12px; }
+small { display: block; }
+button, summary {
+  cursor: pointer; border: 0; color: inherit; background: none; font: inherit;
+  border-radius: 7px; transition: background .15s, transform .15s;
+}
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:not(:disabled):hover, summary:hover { background: var(--soft); }
+button:not(:disabled):active { transform: scale(.96); }
+button:disabled { cursor: default; opacity: .68; }
+header button { padding: 7px; color: var(--muted); }
+svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#intro { margin: auto; padding: 20px; text-align: center; max-width: 290px; }
+#intro p { text-wrap: pretty; }
+#intro svg { margin: 0 auto 16px; color: var(--accent); }
+h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+p { margin: 0 0 20px; color: var(--muted); }
+#connect { background: var(--soft); color: var(--accent); font-weight: 600; padding: 7px 18px; }
+#connect:not(:disabled):hover { background: color-mix(in srgb, var(--soft), var(--accent) 10%); }
+#alert { padding: 10px 15px; background: var(--soft); }
+#alert button { text-decoration: underline; text-underline-offset: 3px; color: var(--accent); }
+main { overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; padding: 8px 10px; flex: 1; }
+details + details { border-top: 1px solid var(--line); }
+summary { display: flex; align-items: center; gap: 7px; padding: 9px 6px; user-select: none; flex-wrap: wrap; }
+summary::after { content: ""; width: 6px; height: 6px; margin: 0 4px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); }
+details[open] summary::after { transform: rotate(45deg); }
+summary b { font-size: 16px; font-weight: 600; }
+summary span { color: var(--accent); background: var(--soft); border-radius: 5px; font-size: 12px; padding: 0 6px; }
+time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.notes { padding: 0 6px 15px; }
+.notes div { margin-top: 5px; }
+.notes .heading { margin-top: 14px; font-weight: 600; }
+.notes .bullet { padding-left: 1.1em; text-indent: -1.1em; }
+@media (max-width: 245px) {
+  header { flex-wrap: wrap; gap: 0; }
+  header div { flex-basis: 100%; }
+  time { order: 1; width: 100%; }
+  summary::after { margin-left: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #refresh:disabled svg { animation: spin 1s linear infinite; }
+  details[open] .notes { animation: reveal .16s ease-out; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes reveal { from { opacity: 0; transform: translateY(-3px); } }
+}
+</style>
+<header>
+  <div><strong>AsakoView</strong><small id="status" role="status">GitHub Releases</small></div>
+  <button id="refresh" hidden>
+    <svg width="17" height="17" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg>
+  </button>
+  <button id="toggle" hidden>
+    <svg width="17" height="17" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+  </button>
+</header>
+<section id="intro">
+  <svg width="86" height="52" viewBox="0 0 86 52" aria-hidden="true">
+    <rect x="17" width="52" height="52" rx="17" fill="var(--soft)" stroke="none"/>
+    <path d="M1 26h27l7-13 10 26 8-18 4 5h28"/>
+  </svg>
+  <h1>查看版本动态</h1>
+  <p>连接 GitHub 后，在这里查看公开发布说明。仅在侧栏可见时每分钟刷新。</p>
+  <button id="connect">连接 GitHub</button>
+</section>
+<div id="alert" hidden role="alert"><span></span> <button>重试</button></div>
+<main hidden></main>
+<script src="pulse.js"></script>
+</html>

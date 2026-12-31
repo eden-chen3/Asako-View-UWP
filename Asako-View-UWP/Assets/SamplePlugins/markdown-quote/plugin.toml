@@ -1,0 +1,21 @@
+id = "markdown-quote"
+icon = "M4 6H10V12L6 18H3L6 12H4ZM15 6H21V12L17 18H14L17 12H15Z"
+launcher = "command:quote"
+name = "Markdown 摘录"
+version = "1.0.0"
+author = "AsakoView"
+description = "将划词整理为带书名、页码的引用，或快速统计中文与字符数。"
+entry = "main.rhai"
+context = "selection"
+
+[[commands]]
+id = "quote"
+title = "复制为 Markdown 引用"
+entry = "quote"
+placement = ["selection", "palette"]
+
+[[commands]]
+id = "count"
+title = "统计选中字数"
+entry = "count"
+placement = ["selection", "palette"]

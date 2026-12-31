@@ -1,0 +1,3101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>AsakoView 表格编辑器</title>
+  <style>
+    :root {
+      --canvas: #f3f4f6;
+      --chrome: #eceff3;
+      --surface: #ffffff;
+      --elevated: #ffffff;
+      --line: #d8dde5;
+      --ink: #1b2430;
+      --muted: #667085;
+      --accent: #2563eb;
+      --soft: #e8efff;
+      --accent-ink: #ffffff;
+      --hover: #eef0f3;
+      --hover-line: #c8ced8;
+      --accent-12: rgba(37, 99, 235, 0.12);
+      --shadow-color: rgba(15, 23, 42, 0.16);
+      --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      --mono: "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+      --font-size: 13px;
+      --col-w: 120px;
+      --row-head-w: 52px;
+      --head-h: 32px;
+      --row-h: 24px;
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: var(--font-size);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button, textarea { font: inherit; }
+    button {
+      -webkit-appearance: none;
+      appearance: none;
+      color: inherit;
+    }
+    svg { display: block; }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      min-width: 0;
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--ink);
+    }
+
+    /* Top toolbar */
+    .topbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      min-height: 46px;
+      padding: 7px 12px;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand {
+      flex: 0 1 240px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 150px;
+    }
+    .brand-mark {
+      flex: 0 0 28px;
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+    .brand-mark svg { width: 18px; height: 18px; }
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      line-height: 1.15;
+    }
+    .brand-name {
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1.1;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .doc-title {
+      max-width: 190px;
+      overflow: hidden;
+      color: var(--ink);
+      font-size: calc(var(--font-size) + 1px);
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toolbar {
+      flex: 1 1 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 3px 4px;
+      min-width: 0;
+    }
+    .tool-group { display: flex; align-items: center; gap: 2px; }
+    .tool-sep {
+      flex: 0 0 1px;
+      width: 1px;
+      height: 20px;
+      margin: 0 3px;
+      background: var(--line);
+    }
+    .tool-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 29px;
+      padding: 0 7px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) - 0.5px);
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+    .tool-btn svg { flex: 0 0 15px; width: 15px; height: 15px; }
+    .tool-btn:hover:not(:disabled) {
+      background: var(--elevated);
+      border-color: var(--line);
+      color: var(--ink);
+    }
+    .tool-btn:active:not(:disabled) { background: var(--soft); border-color: var(--accent); }
+    .tool-btn[aria-pressed="true"] {
+      background: var(--soft);
+      border-color: var(--accent);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .tool-btn[aria-pressed="true"] svg { color: var(--accent); }
+    .tool-btn:disabled {
+      opacity: 0.36;
+      cursor: default;
+      background: transparent;
+      border-color: transparent;
+    }
+    .tool-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .top-meta {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mode-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 21px;
+      padding: 0 7px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--surface);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      line-height: 1;
+    }
+    .dirty-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--muted);
+      font-size: calc(var(--font-size) - 1px);
+      white-space: nowrap;
+    }
+    .dirty-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--muted);
+      opacity: 0.45;
+    }
+    .dirty-badge.dirty { color: var(--ink); font-weight: 600; }
+    .dirty-badge.dirty .dirty-dot {
+      background: var(--accent);
+      opacity: 1;
+      box-shadow: 0 0 0 3px var(--accent-12);
+    }
+
+    /* Workbook sheet tabs */
+    .sheet-tabs {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-height: 39px;
+      padding: 5px 12px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line);
+    }
+    .sheet-tab {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      max-width: 190px;
+      height: 28px;
+      padding: 0 13px;
+      overflow: hidden;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) - 0.5px);
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+    .sheet-tab:hover { background: var(--hover); color: var(--ink); }
+    .sheet-tab.active {
+      background: var(--surface);
+      border-color: var(--line);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: inset 0 2px 0 var(--accent);
+    }
+    .sheet-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .sheet-tabs-empty { padding: 2px 4px; color: var(--muted); font-size: 12px; }
+    .sheet-tabs::-webkit-scrollbar { height: 7px; }
+    .sheet-tabs::-webkit-scrollbar-track { background: transparent; }
+    .sheet-tabs::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; }
+
+    /* Grid layout: separate header strips and a single native scroller */
+    .grid-shell {
+      position: relative;
+      flex: 1 1 auto;
+      display: grid;
+      grid-template-columns: var(--row-head-w) minmax(0, 1fr);
+      grid-template-rows: var(--head-h) minmax(0, 1fr);
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: var(--surface);
+      isolation: isolate;
+    }
+    .wrap-mode { --row-h: 64px; }
+    .corner {
+      grid-column: 1;
+      grid-row: 1;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: auto;
+      height: auto;
+      margin: 0;
+      padding: 0;
+      border: none;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      border-radius: 0;
+      background: var(--chrome);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .corner:hover { background: var(--hover); }
+    .corner:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 8; }
+    .corner.selected { background: var(--accent); }
+    .corner.selected:hover { background: var(--accent); }
+    .corner-mark {
+      display: block;
+      width: 11px;
+      height: 11px;
+      border-right: 1px solid var(--muted);
+      border-bottom: 1px solid var(--muted);
+      background: linear-gradient(135deg, transparent 0 48%, var(--muted) 49% 100%);
+      opacity: 0.9;
+    }
+    .corner.selected .corner-mark {
+      border-color: var(--accent-ink);
+      background: linear-gradient(135deg, transparent 0 48%, var(--accent-ink) 49% 100%);
+    }
+    .col-head-viewport {
+      grid-column: 2;
+      grid-row: 1;
+      position: relative;
+      z-index: 4;
+      overflow: hidden;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line);
+    }
+    .col-head-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 100%;
+      will-change: transform;
+      user-select: none;
+    }
+    .row-head-viewport {
+      grid-column: 1;
+      grid-row: 2;
+      position: relative;
+      z-index: 4;
+      overflow: hidden;
+      background: var(--chrome);
+      border-right: 1px solid var(--line);
+    }
+    .row-head-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 0;
+      will-change: transform;
+      user-select: none;
+    }
+    .col-head {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      padding: 0 8px;
+      overflow: hidden;
+      border-right: 1px solid var(--line);
+      background: var(--chrome);
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) - 1.2px);
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+    .col-head:hover { background: var(--hover); color: var(--ink); }
+    .row-head {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      width: 100%;
+      height: var(--row-h);
+      padding: 0 9px 0 5px;
+      overflow: hidden;
+      border-bottom: 1px solid var(--line);
+      background: var(--chrome);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: calc(var(--font-size) - 1.5px);
+      font-weight: 500;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+    .row-head:hover { background: var(--hover); color: var(--ink); }
+    .col-head.active:not(.selected), .row-head.active:not(.selected) {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .col-head.selected, .row-head.selected {
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+    }
+    .col-head.selected:hover, .row-head.selected:hover {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .grid-viewport {
+      grid-column: 2;
+      grid-row: 2;
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: auto;
+      background: var(--surface);
+      outline: none;
+      overscroll-behavior: contain;
+      cursor: cell;
+    }
+    .grid-viewport:focus { outline: none; }
+    .grid-viewport::-webkit-scrollbar { width: 12px; height: 12px; }
+    .grid-viewport::-webkit-scrollbar-track { background: var(--surface); }
+    .grid-viewport::-webkit-scrollbar-thumb {
+      min-width: 32px;
+      min-height: 32px;
+      border: 3px solid var(--surface);
+      border-radius: 99px;
+      background: var(--line);
+    }
+    .grid-viewport::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+    .grid-viewport::-webkit-scrollbar-corner { background: var(--surface); }
+    .grid-spacer { position: relative; width: 0; height: 0; }
+    .cells-layer { position: absolute; inset: 0; user-select: none; }
+    .cell {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: var(--col-w);
+      height: var(--row-h);
+      padding: 0 7px;
+      overflow: hidden;
+      border-right: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: var(--font-size);
+      line-height: calc(var(--row-h) - 1px);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .cell.selected { z-index: 1; background: var(--soft); }
+    .cell.active {
+      z-index: 2;
+      background: var(--soft);
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+    .cell.editing { background: var(--soft); box-shadow: none; }
+    .wrap-mode .cell {
+      display: block;
+      padding: 4px 7px 3px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 18px;
+      text-overflow: clip;
+      white-space: pre-wrap;
+    }
+    .cell-editor {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 20;
+      margin: 0;
+      padding: 2px 5px;
+      overflow: auto;
+      border: 1px solid var(--accent);
+      border-radius: 1px;
+      outline: none;
+      background: var(--elevated);
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: var(--font-size);
+      line-height: 18px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      caret-color: var(--accent);
+      resize: none;
+      box-shadow: 0 0 0 2px var(--accent-12), 0 6px 18px var(--shadow-color);
+      user-select: text;
+    }
+    .cell-editor::selection { background: var(--accent); color: var(--accent-ink); }
+    .empty-state {
+      grid-column: 2;
+      grid-row: 2;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      min-height: 0;
+      padding: 24px;
+      background: var(--surface);
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) + 1px);
+      text-align: center;
+      pointer-events: none;
+    }
+
+    /* Bottom status bar */
+    .statusbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      min-height: 31px;
+      padding: 4px 12px;
+      overflow: hidden;
+      background: var(--chrome);
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) - 1px);
+      user-select: none;
+    }
+    .status-primary {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .address {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 38px;
+      height: 21px;
+      padding: 0 7px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: calc(var(--font-size) - 1px);
+      font-weight: 600;
+      line-height: 1;
+    }
+    .selection-info {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .status-notice {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      color: var(--ink);
+      opacity: 0.85;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .status-stats {
+      flex: 0 1 auto;
+      max-width: 46%;
+      padding: 2px 8px;
+      overflow: hidden;
+      border: 1px solid var(--accent);
+      border-radius: 4px;
+      background: var(--soft);
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: calc(var(--font-size) - 1px);
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 760px) {
+      .brand { flex-basis: 150px; }
+      .doc-title { max-width: 120px; }
+      .top-meta { margin-left: auto; }
+      .status-stats { max-width: 55%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app" data-theme="light">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="5" width="16" height="14" rx="2"></rect>
+            <path d="M4 10h16M9 5v14M15 5v14M9 14.5h6"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">AsakoView</span>
+          <span class="doc-title" id="docTitle" title="表格编辑器">表格编辑器</span>
+        </div>
+      </div>
+
+      <div class="toolbar" id="toolbar" role="toolbar" aria-label="表格编辑工具">
+        <div class="tool-group">
+          <button type="button" class="tool-btn" data-action="cut" title="剪切 (Ctrl+X)" aria-label="剪切" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M8.1 8.1 20 20M8.1 15.9 20 4"></path></svg>
+            <span>剪切</span>
+          </button>
+          <button type="button" class="tool-btn" data-action="copy" title="复制 (Ctrl+C)" aria-label="复制" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span>复制</span>
+          </button>
+          <button type="button" class="tool-btn" data-action="paste" title="粘贴 (Ctrl+V)" aria-label="粘贴" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="12" height="17" rx="2"></rect><path d="M9 4.5V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.5M9 10h6M9 14h6M9 18h4"></path></svg>
+            <span>粘贴</span>
+          </button>
+          <button type="button" class="tool-btn" data-action="clear" title="清除内容 (Delete)" aria-label="清除" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 19H5l-2-2a1.5 1.5 0 0 1 0-2.1L13.6 4.3a1.5 1.5 0 0 1 2.1 0l3 3a1.5 1.5 0 0 1 0 2.1L10.5 19"></path><path d="m8 10 6 6M10 19h10"></path></svg>
+            <span>清除</span>
+          </button>
+        </div>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <div class="tool-group">
+          <button type="button" class="tool-btn" data-action="undo" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7 4 12l5 5"></path><path d="M4 12h10a6 6 0 0 1 6 6v1"></path></svg>
+            <span>撤销</span>
+          </button>
+          <button type="button" class="tool-btn" data-action="redo" title="重做 (Ctrl+Y / Ctrl+Shift+Z)" aria-label="重做" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 7 5 5-5 5"></path><path d="M20 12H10a6 6 0 0 0-6 6v1"></path></svg>
+            <span>重做</span>
+          </button>
+        </div>
+        <span class="tool-sep" aria-hidden="true"></span>
+        <div class="tool-group">
+          <button type="button" class="tool-btn" data-action="wrap" title="切换自动换行（行高 24px / 64px）" aria-label="自动换行" aria-pressed="false" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h11a3 3 0 0 1 0 6h-4"></path><path d="m13 16-2 2 2 2M4 18h3"></path></svg>
+            <span>自动换行</span>
+          </button>
+          <button type="button" class="tool-btn" data-action="stats" title="统计选区内数值（个数 / 合计 / 平均）" aria-label="选区统计" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5H6l6 7-6 7h12"></path></svg>
+            <span>选区统计</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="top-meta">
+        <span class="mode-badge" id="modeBadge">—</span>
+        <span class="dirty-badge" id="dirtyBadge" title="尚未载入文档"><span class="dirty-dot" aria-hidden="true"></span><span id="dirtyText">未载入</span></span>
+      </div>
+    </header>
+
+    <nav class="sheet-tabs" id="sheetTabs" role="tablist" aria-label="工作表" hidden></nav>
+
+    <main class="grid-shell" id="gridShell">
+      <button type="button" class="corner" id="cornerButton" title="全选工作表" aria-label="全选工作表">
+        <span class="corner-mark" aria-hidden="true"></span>
+      </button>
+      <div class="col-head-viewport" id="colHeadViewport" aria-hidden="true">
+        <div class="col-head-layer" id="colHeadLayer"></div>
+      </div>
+      <div class="row-head-viewport" id="rowHeadViewport" aria-hidden="true">
+        <div class="row-head-layer" id="rowHeadLayer"></div>
+      </div>
+      <div class="grid-viewport" id="gridViewport" tabindex="0" role="grid" aria-label="表格数据">
+        <div class="grid-spacer" id="gridSpacer">
+          <div class="cells-layer" id="cellsLayer"></div>
+        </div>
+      </div>
+      <div class="empty-state" id="emptyState">正在等待宿主载入文档…</div>
+    </main>
+
+    <footer class="statusbar" aria-label="状态栏">
+      <div class="status-primary">
+        <span class="address" id="cellAddress" title="当前单元格">—</span>
+        <span class="selection-info" id="selectionInfo">选区 0×0</span>
+      </div>
+      <div class="status-notice" id="statusNotice" role="status" aria-live="polite"></div>
+      <div class="status-stats" id="statusStats" hidden></div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const COL_W = 120;
+      const ROW_H = 24;
+      const ROW_H_WRAP = 64;
+      const OVERSCAN_COLS = 1;
+      const OVERSCAN_ROWS = 2;
+      const MAX_HISTORY = 100;
+      const CLIPBOARD_TIMEOUT_MS = 2000;
+      const NAV_CLIPBOARD_TIMEOUT_MS = 800;
+      const MAX_EDITOR_H = 240;
+
+      const DEFAULT_FONT = '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
+      const DEFAULT_MONO = '"Cascadia Mono", "Consolas", "SFMono-Regular", monospace';
+      const THEME_KEYS = ['canvas', 'chrome', 'surface', 'elevated', 'line', 'ink', 'muted', 'accent', 'soft'];
+      const DEFAULT_LIGHT = {
+        canvas: '#f3f4f6', chrome: '#eceff3', surface: '#ffffff', elevated: '#ffffff',
+        line: '#d8dde5', ink: '#1b2430', muted: '#667085', accent: '#2563eb', soft: '#e8efff'
+      };
+      const DEFAULT_DARK = {
+        canvas: '#11161d', chrome: '#171d26', surface: '#1c232d', elevated: '#222b37',
+        line: '#313c4b', ink: '#e8edf4', muted: '#95a1b2', accent: '#6ea8fe', soft: '#24364f'
+      };
+
+      // ---------- Small utilities ----------
+
+      function clamp(value, min, max) {
+        if (max < min) return min;
+        return value < min ? min : (value > max ? max : value);
+      }
+
+      function cloneSelection(selection) {
+        if (!selection) return null;
+        return {
+          kind: selection.kind,
+          anchorR: selection.anchorR, anchorC: selection.anchorC,
+          focusR: selection.focusR, focusC: selection.focusC,
+          activeR: selection.activeR, activeC: selection.activeC,
+          r0: selection.r0, r1: selection.r1, c0: selection.c0, c1: selection.c1
+        };
+      }
+
+      function cloneDims(dims) {
+        return { rows: dims.rows, cols: dims.cols };
+      }
+
+      function columnLabel(index) {
+        let n = Math.max(0, Math.floor(Number(index) || 0)) + 1;
+        let label = '';
+        while (n > 0) {
+          const remainder = (n - 1) % 26;
+          label = String.fromCharCode(65 + remainder) + label;
+          n = Math.floor((n - 1) / 26);
+        }
+        return label;
+      }
+
+      function toNonNegativeInt(value, fallback) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return fallback == null ? 0 : fallback;
+        return Math.max(0, Math.floor(n));
+      }
+
+      function focusNoScroll(element) {
+        if (!element) return;
+        try { element.focus({ preventScroll: true }); }
+        catch (err) { try { element.focus(); } catch (err2) { /* ignore */ } }
+      }
+
+      // ---------- Theme ----------
+
+      function isValidHex(value) {
+        return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
+      }
+
+      function validHex(value, fallback) {
+        return isValidHex(value) ? value.toLowerCase() : fallback;
+      }
+
+      function hexToRgb(hex) {
+        const value = String(hex).replace('#', '');
+        return [
+          parseInt(value.slice(0, 2), 16),
+          parseInt(value.slice(2, 4), 16),
+          parseInt(value.slice(4, 6), 16)
+        ];
+      }
+
+      function mixHex(a, b, amount) {
+        const ca = hexToRgb(a);
+        const cb = hexToRgb(b);
+        const t = clamp(amount, 0, 1);
+        const mixed = ca.map((channel, index) => Math.round(channel + (cb[index] - channel) * t));
+        return '#' + mixed.map(channel => channel.toString(16).padStart(2, '0')).join('');
+      }
+
+      function hexToRgba(hex, alpha) {
+        const rgb = hexToRgb(hex);
+        return 'rgba(' + rgb[0] + ', ' + rgb[1] + ', ' + rgb[2] + ', ' + alpha + ')';
+      }
+
+      function relativeLuminance(hex) {
+        const channels = hexToRgb(hex).map(channel => {
+          const value = channel / 255;
+          return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+      }
+
+      function inkForBackground(background) {
+        const luminance = relativeLuminance(background);
+        const darkInk = '#0b1220';
+        const contrastWithWhite = 1.05 / (luminance + 0.05);
+        const contrastWithDark = (luminance + 0.05) / (relativeLuminance(darkInk) + 0.05);
+        return contrastWithWhite >= contrastWithDark ? '#ffffff' : darkInk;
+      }
+
+      function applyTheme(theme) {
+        const source = theme && typeof theme === 'object' ? theme : {};
+        const colors = source.colors && typeof source.colors === 'object' ? source.colors : {};
+        let dark;
+        if (typeof source.dark === 'boolean') {
+          dark = source.dark;
+        } else if (isValidHex(colors.canvas)) {
+          dark = relativeLuminance(colors.canvas) < 0.3;
+        } else {
+          dark = false;
+        }
+        const palette = dark ? DEFAULT_DARK : DEFAULT_LIGHT;
+        const rootStyle = document.documentElement.style;
+        const resolved = {};
+        for (const key of THEME_KEYS) {
+          resolved[key] = validHex(colors[key], palette[key]);
+          rootStyle.setProperty('--' + key, resolved[key]);
+        }
+        rootStyle.setProperty('--accent-ink', inkForBackground(resolved.accent));
+        rootStyle.setProperty('--hover', mixHex(resolved.elevated, resolved.ink, 0.08));
+        rootStyle.setProperty('--hover-line', mixHex(resolved.line, resolved.ink, 0.18));
+        rootStyle.setProperty('--accent-12', hexToRgba(resolved.accent, dark ? 0.22 : 0.12));
+        rootStyle.setProperty('--shadow-color', dark ? 'rgba(0, 0, 0, 0.46)' : 'rgba(15, 23, 42, 0.16)');
+
+        const fontFamily = typeof source.fontFamily === 'string' && source.fontFamily.trim()
+          ? source.fontFamily.trim() : DEFAULT_FONT;
+        const monoFamily = typeof source.monoFamily === 'string' && source.monoFamily.trim()
+          ? source.monoFamily.trim() : DEFAULT_MONO;
+        const numericSize = Number(source.fontSize);
+        const fontSize = Number.isFinite(numericSize) && numericSize >= 8 && numericSize <= 40
+          ? numericSize : 13;
+        rootStyle.setProperty('--font', fontFamily);
+        rootStyle.setProperty('--mono', monoFamily);
+        rootStyle.setProperty('--font-size', fontSize + 'px');
+        appEl.dataset.theme = dark ? 'dark' : 'light';
+        appEl.style.colorScheme = dark ? 'dark' : 'light';
+      }
+
+      // ---------- DOM references + host bridge ----------
+
+      const appEl = document.getElementById('app');
+      const docTitleEl = document.getElementById('docTitle');
+      const modeBadgeEl = document.getElementById('modeBadge');
+      const dirtyBadgeEl = document.getElementById('dirtyBadge');
+      const dirtyTextEl = document.getElementById('dirtyText');
+      const toolbarEl = document.getElementById('toolbar');
+      const sheetTabsEl = document.getElementById('sheetTabs');
+      const cornerButtonEl = document.getElementById('cornerButton');
+      const colHeadViewportEl = document.getElementById('colHeadViewport');
+      const colHeadLayerEl = document.getElementById('colHeadLayer');
+      const rowHeadViewportEl = document.getElementById('rowHeadViewport');
+      const rowHeadLayerEl = document.getElementById('rowHeadLayer');
+      const gridViewportEl = document.getElementById('gridViewport');
+      const gridSpacerEl = document.getElementById('gridSpacer');
+      const cellsLayerEl = document.getElementById('cellsLayer');
+      const emptyStateEl = document.getElementById('emptyState');
+      const cellAddressEl = document.getElementById('cellAddress');
+      const selectionInfoEl = document.getElementById('selectionInfo');
+      const statusNoticeEl = document.getElementById('statusNotice');
+      const statusStatsEl = document.getElementById('statusStats');
+      const toolButtons = {};
+      document.querySelectorAll('#toolbar [data-action]').forEach(button => {
+        toolButtons[button.dataset.action] = button;
+      });
+
+      let host = null;
+      try {
+        host = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+      } catch (err) {
+        host = null;
+      }
+      const hasHost = !!(host
+        && typeof host.postMessage === 'function'
+        && typeof host.addEventListener === 'function');
+      if (!Array.isArray(window.__asakoEditorOutbox)) window.__asakoEditorOutbox = [];
+
+      function postHost(message) {
+        if (host && typeof host.postMessage === 'function') {
+          try {
+            host.postMessage(message);
+            return true;
+          } catch (err) {
+            // Fall through to the outbox so a broken host bridge never breaks editing.
+          }
+        }
+        try { window.__asakoEditorOutbox.push(message); } catch (err) { /* ignore */ }
+        return false;
+      }
+
+      // ---------- State ----------
+
+      const state = {
+        initialized: false,
+        mode: 'delimited',
+        delimiter: ',',
+        finalNewline: false,
+        title: '',
+        sheets: [],
+        currentSheet: -1,
+        selection: null,
+        editing: null,
+        wrap: false,
+        dirty: false,
+        savedText: '',
+        undoStack: [],
+        redoStack: [],
+        internalClipboard: '',
+        pendingPastes: new Map(),
+        pasteSeq: 0,
+        statsText: '',
+        notice: '',
+        drag: null
+      };
+
+      function currentSheet() {
+        if (state.currentSheet < 0 || state.currentSheet >= state.sheets.length) return null;
+        return state.sheets[state.currentSheet];
+      }
+
+      function hasCells(sheet) {
+        return !!(sheet && sheet.rowCount > 0 && sheet.colCount > 0 && sheet.rows.length > 0);
+      }
+
+      function sheetDisplayName(sheet, index) {
+        if (sheet && sheet.name) return sheet.name;
+        return 'Sheet' + (index + 1);
+      }
+
+      function rowHeight() {
+        return state.wrap ? ROW_H_WRAP : ROW_H;
+      }
+
+      function getColLabel(sheet, c) {
+        if (sheet && sheet.mode === 'xlsx' && c >= 0 && c < sheet.cols.length) {
+          return sheet.cols[c];
+        }
+        return columnLabel(c);
+      }
+
+      function getRowLabel(sheet, r) {
+        if (sheet && sheet.mode === 'xlsx' && r >= 0 && r < sheet.rowNumbers.length) {
+          const value = sheet.rowNumbers[r];
+          if (value !== null && value !== undefined && value !== '') return String(value);
+        }
+        return String(r + 1);
+      }
+
+      function getCellValue(sheet, r, c) {
+        if (!sheet || !sheet.rows[r]) return '';
+        const value = sheet.rows[r][c];
+        return value === null || value === undefined ? '' : String(value);
+      }
+
+      function sheetDims(sheet) {
+        return { rows: sheet.rowCount, cols: sheet.colCount };
+      }
+
+      // ---------- Delimited (CSV/TSV) parsing + serialization ----------
+
+      function parseDelimitedEx(text, delimiter) {
+        const source = String(text === null || text === undefined ? '' : text);
+        const delim = delimiter === '\t' ? '\t' : ',';
+        const rows = [];
+        let row = [];
+        let field = '';
+        let inQuotes = false;
+        let atFieldStart = true;
+        let endedWithRowBreak = false;
+        let i = 0;
+        while (i < source.length) {
+          const ch = source[i];
+          if (inQuotes) {
+            if (ch === '"') {
+              if (source[i + 1] === '"') {
+                field += '"';
+                i += 2;
+              } else {
+                inQuotes = false;
+                i += 1;
+              }
+            } else if (ch === '\r') {
+              if (source[i + 1] === '\n') i += 1;
+              field += '\n';
+              i += 1;
+            } else {
+              field += ch;
+              i += 1;
+            }
+            continue;
+          }
+          if (atFieldStart && ch === '"') {
+            inQuotes = true;
+            atFieldStart = false;
+            endedWithRowBreak = false;
+            i += 1;
+            continue;
+          }
+          if (ch === delim) {
+            row.push(field);
+            field = '';
+            atFieldStart = true;
+            endedWithRowBreak = false;
+            i += 1;
+            continue;
+          }
+          if (ch === '\r' || ch === '\n') {
+            if (ch === '\r' && source[i + 1] === '\n') i += 1;
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = '';
+            atFieldStart = true;
+            endedWithRowBreak = true;
+            i += 1;
+            continue;
+          }
+          field += ch;
+          atFieldStart = false;
+          endedWithRowBreak = false;
+          i += 1;
+        }
+        if (!endedWithRowBreak) {
+          row.push(field);
+          rows.push(row);
+        }
+        if (rows.length === 0) rows.push(['']);
+        return { rows: rows, finalNewline: endedWithRowBreak };
+      }
+
+      function parseDelimited(text, delimiter) {
+        return parseDelimitedEx(text, delimiter).rows;
+      }
+
+      function quoteDelimitedField(value, delimiter) {
+        const text = value === null || value === undefined ? '' : String(value);
+        if (text.indexOf(delimiter) !== -1 || text.indexOf('"') !== -1
+          || text.indexOf('\n') !== -1 || text.indexOf('\r') !== -1) {
+          return '"' + text.replace(/"/g, '""') + '"';
+        }
+        return text;
+      }
+
+      function serializeDelimitedRows(rows, delimiter, finalNewline) {
+        const delim = delimiter === '\t' ? '\t' : ',';
+        const sourceRows = Array.isArray(rows) ? rows : [];
+        const lines = sourceRows.map(row => {
+          const sourceRow = Array.isArray(row) ? row : [];
+          return sourceRow.map(field => quoteDelimitedField(field, delim)).join(delim);
+        });
+        return lines.join('\n') + (finalNewline ? '\n' : '');
+      }
+
+      function serializeDelimitedSheet(sheet) {
+        const lines = [];
+        for (let r = 0; r < sheet.rowCount; r++) {
+          const fields = [];
+          for (let c = 0; c < sheet.colCount; c++) {
+            fields.push(quoteDelimitedField(getCellValue(sheet, r, c), state.delimiter));
+          }
+          lines.push(fields.join(state.delimiter));
+        }
+        return lines.join('\n') + (state.finalNewline ? '\n' : '');
+      }
+
+      // ---------- XLSX workbook TSV (fixed rowCount x colCount cells) ----------
+
+      function createXlsxSheets(message) {
+        const lines = String(message.text === null || message.text === undefined ? '' : message.text).split('\n');
+        const definitions = Array.isArray(message.sheets) ? message.sheets : [];
+        let lineIndex = 0;
+        return definitions.map((definition, index) => {
+          const def = definition && typeof definition === 'object' ? definition : {};
+          const rowCount = toNonNegativeInt(def.rowCount, 0);
+          const colCount = toNonNegativeInt(def.colCount, 0);
+          const rows = [];
+          for (let r = 0; r < rowCount; r++) {
+            let line = lineIndex < lines.length ? lines[lineIndex] : '';
+            lineIndex += 1;
+            if (line.endsWith('\r')) line = line.slice(0, -1);
+            const parts = line.split('\t');
+            const row = new Array(colCount);
+            for (let c = 0; c < colCount; c++) {
+              row[c] = c < parts.length ? parts[c] : '';
+            }
+            rows.push(row);
+          }
+          const cols = Array.isArray(def.cols)
+            ? def.cols.map(value => value === null || value === undefined ? '' : String(value))
+            : [];
+          const rowNumbers = Array.isArray(def.rowNumbers) ? def.rowNumbers.slice() : [];
+          const name = def.name === null || def.name === undefined ? 'Sheet' + (index + 1) : String(def.name);
+          return {
+            mode: 'xlsx', fixed: true, name, rows, rowCount, colCount, cols, rowNumbers
+          };
+        });
+      }
+
+      function serializeWorkbook() {
+        const lines = [];
+        for (const sheet of state.sheets) {
+          for (let r = 0; r < sheet.rowCount; r++) {
+            const fields = [];
+            for (let c = 0; c < sheet.colCount; c++) {
+              fields.push(getCellValue(sheet, r, c));
+            }
+            lines.push(fields.join('\t'));
+          }
+        }
+        return lines.join('\n');
+      }
+
+      function computeCurrentText() {
+        if (state.mode === 'xlsx') return serializeWorkbook();
+        const sheet = currentSheet();
+        return sheet ? serializeDelimitedSheet(sheet) : '';
+      }
+
+      // ---------- Clipboard TSV helpers ----------
+
+      function serializeTSV(matrix) {
+        return (Array.isArray(matrix) ? matrix : []).map(row => {
+          return (Array.isArray(row) ? row : []).map(field => {
+            const text = field === null || field === undefined ? '' : String(field);
+            if (text.indexOf('\t') !== -1 || text.indexOf('\n') !== -1
+              || text.indexOf('\r') !== -1 || text.indexOf('"') !== -1) {
+              return '"' + text.replace(/"/g, '""') + '"';
+            }
+            return text;
+          }).join('\t');
+        }).join('\n');
+      }
+
+      function normalizeMatrix(rows) {
+        const matrix = Array.isArray(rows) ? rows.map(row => Array.isArray(row) ? row.slice() : []) : [];
+        if (matrix.length === 0) return [['']];
+        let width = 1;
+        for (const row of matrix) width = Math.max(width, row.length);
+        for (const row of matrix) {
+          while (row.length < width) row.push('');
+          for (let i = 0; i < row.length; i++) {
+            row[i] = row[i] === null || row[i] === undefined ? '' : String(row[i]);
+          }
+        }
+        return matrix;
+      }
+
+      // Returns null when the text is not a well-formed RFC4180-style TSV.
+      function tryParseQuotedTSV(text) {
+        const source = String(text === null || text === undefined ? '' : text);
+        if (source === '') return null;
+        const rows = [];
+        let row = [];
+        let field = '';
+        let stateCode = 0; // 0 field start, 1 unquoted, 2 in quotes, 3 after closing quote
+        let endedWithRowBreak = false;
+        let i = 0;
+        while (i < source.length) {
+          const ch = source[i];
+          if (stateCode === 2) {
+            if (ch === '"') {
+              if (source[i + 1] === '"') {
+                field += '"';
+                i += 2;
+              } else {
+                stateCode = 3;
+                i += 1;
+              }
+            } else if (ch === '\r') {
+              if (source[i + 1] === '\n') i += 1;
+              field += '\n';
+              i += 1;
+            } else {
+              field += ch;
+              i += 1;
+            }
+            continue;
+          }
+          if (stateCode === 3) {
+            if (ch === '\t') {
+              row.push(field);
+              field = '';
+              stateCode = 0;
+              endedWithRowBreak = false;
+              i += 1;
+              continue;
+            }
+            if (ch === '\r' || ch === '\n') {
+              if (ch === '\r' && source[i + 1] === '\n') i += 1;
+              row.push(field);
+              rows.push(row);
+              row = [];
+              field = '';
+              stateCode = 0;
+              endedWithRowBreak = true;
+              i += 1;
+              continue;
+            }
+            return null;
+          }
+          if (ch === '"') {
+            if (stateCode === 0) {
+              stateCode = 2;
+              endedWithRowBreak = false;
+              i += 1;
+              continue;
+            }
+            return null;
+          }
+          if (ch === '\t') {
+            row.push(field);
+            field = '';
+            stateCode = 0;
+            endedWithRowBreak = false;
+            i += 1;
+            continue;
+          }
+          if (ch === '\r' || ch === '\n') {
+            if (ch === '\r' && source[i + 1] === '\n') i += 1;
+            row.push(field);
+            rows.push(row);
+            row = [];
+            field = '';
+            stateCode = 0;
+            endedWithRowBreak = true;
+            i += 1;
+            continue;
+          }
+          field += ch;
+          stateCode = 1;
+          endedWithRowBreak = false;
+          i += 1;
+        }
+        if (stateCode === 2) return null;
+        if (!endedWithRowBreak) {
+          row.push(field);
+          rows.push(row);
+        }
+        if (rows.length === 0) rows.push(['']);
+        return rows;
+      }
+
+      function parseClipboardMatrix(text) {
+        const source = String(text === null || text === undefined ? '' : text);
+        const quotedRows = tryParseQuotedTSV(source);
+        let rows = quotedRows;
+        if (!rows) {
+          let simple = source.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+          if (simple.endsWith('\n')) simple = simple.slice(0, -1);
+          rows = (simple === '' ? [''] : simple.split('\n')).map(line => line.split('\t'));
+        }
+        return normalizeMatrix(rows);
+      }
+
+      // ---------- Selection model ----------
+
+      function buildSelection(kind, anchorR, anchorC, focusR, focusC, sheet) {
+        const targetSheet = sheet || currentSheet();
+        if (!hasCells(targetSheet)) return null;
+        const maxR = targetSheet.rowCount - 1;
+        const maxC = targetSheet.colCount - 1;
+        const aR = clamp(Math.floor(Number(anchorR) || 0), 0, maxR);
+        const aC = clamp(Math.floor(Number(anchorC) || 0), 0, maxC);
+        const fR = clamp(Math.floor(Number(focusR) || 0), 0, maxR);
+        const fC = clamp(Math.floor(Number(focusC) || 0), 0, maxC);
+
+        if (kind === 'rows') {
+          return {
+            kind: 'rows', anchorR: aR, anchorC: 0, focusR: fR, focusC: 0,
+            activeR: fR, activeC: 0,
+            r0: Math.min(aR, fR), r1: Math.max(aR, fR), c0: 0, c1: maxC
+          };
+        }
+        if (kind === 'cols') {
+          return {
+            kind: 'cols', anchorR: 0, anchorC: aC, focusR: 0, focusC: fC,
+            activeR: 0, activeC: fC,
+            r0: 0, r1: maxR, c0: Math.min(aC, fC), c1: Math.max(aC, fC)
+          };
+        }
+        if (kind === 'all') {
+          return {
+            kind: 'all', anchorR: 0, anchorC: 0, focusR: 0, focusC: 0,
+            activeR: 0, activeC: 0, r0: 0, r1: maxR, c0: 0, c1: maxC
+          };
+        }
+        return {
+          kind: 'cells', anchorR: aR, anchorC: aC, focusR: fR, focusC: fC,
+          activeR: fR, activeC: fC,
+          r0: Math.min(aR, fR), r1: Math.max(aR, fR),
+          c0: Math.min(aC, fC), c1: Math.max(aC, fC)
+        };
+      }
+
+      function restoreSelection(snapshot) {
+        const sheet = currentSheet();
+        state.selection = null;
+        if (!snapshot || !hasCells(sheet)) return;
+        const kind = ['cells', 'rows', 'cols', 'all'].indexOf(snapshot.kind) !== -1 ? snapshot.kind : 'cells';
+        let selection;
+        if (kind === 'rows') {
+          selection = buildSelection('rows', snapshot.anchorR, 0, snapshot.focusR, 0, sheet);
+        } else if (kind === 'cols') {
+          selection = buildSelection('cols', 0, snapshot.anchorC, 0, snapshot.focusC, sheet);
+        } else if (kind === 'all') {
+          selection = buildSelection('all', 0, 0, 0, 0, sheet);
+        } else {
+          selection = buildSelection('cells', snapshot.anchorR, snapshot.anchorC, snapshot.focusR, snapshot.focusC, sheet);
+        }
+        if (selection
+          && Number.isFinite(Number(snapshot.activeR))
+          && Number.isFinite(Number(snapshot.activeC))) {
+          const activeR = clamp(Math.floor(Number(snapshot.activeR)), 0, sheet.rowCount - 1);
+          const activeC = clamp(Math.floor(Number(snapshot.activeC)), 0, sheet.colCount - 1);
+          if (activeR >= selection.r0 && activeR <= selection.r1
+            && activeC >= selection.c0 && activeC <= selection.c1) {
+            selection.activeR = activeR;
+            selection.activeC = activeC;
+          }
+        }
+        state.selection = selection;
+      }
+
+      function ensureSelectionFallback() {
+        const sheet = currentSheet();
+        if (hasCells(sheet) && !state.selection) {
+          state.selection = buildSelection('cells', 0, 0, 0, 0, sheet);
+        }
+      }
+
+      function setSelection(selection, options) {
+        const opts = options || {};
+        state.selection = selection || null;
+        if (!opts.keepStats) state.statsText = '';
+        if (opts.immediate) renderNow();
+        else requestRender();
+      }
+
+      function cellInSelection(selection, r, c) {
+        return !!(selection
+          && r >= selection.r0 && r <= selection.r1
+          && c >= selection.c0 && c <= selection.c1);
+      }
+
+      function selectCell(r, c, extend) {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        const maxR = sheet.rowCount - 1;
+        const maxC = sheet.colCount - 1;
+        const targetR = clamp(Math.floor(Number(r) || 0), 0, maxR);
+        const targetC = clamp(Math.floor(Number(c) || 0), 0, maxC);
+        const previous = state.selection;
+        if (extend && previous) {
+          setSelection(buildSelection('cells', previous.anchorR, previous.anchorC, targetR, targetC, sheet));
+        } else {
+          setSelection(buildSelection('cells', targetR, targetC, targetR, targetC, sheet));
+        }
+        ensureCellVisible(targetR, targetC);
+      }
+
+      function selectRow(r, extend) {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        const targetR = clamp(Math.floor(Number(r) || 0), 0, sheet.rowCount - 1);
+        const previous = state.selection;
+        let anchorR = targetR;
+        if (extend && previous) {
+          if (previous.kind === 'rows') anchorR = previous.anchorR;
+          else if (previous.kind === 'all') anchorR = 0;
+          else if (previous.kind === 'cols') anchorR = 0;
+          else anchorR = previous.anchorR;
+        }
+        setSelection(buildSelection('rows', anchorR, 0, targetR, 0, sheet));
+        const selection = state.selection;
+        if (selection) ensureCellVisible(selection.activeR, selection.activeC);
+      }
+
+      function selectColumn(c, extend) {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        const targetC = clamp(Math.floor(Number(c) || 0), 0, sheet.colCount - 1);
+        const previous = state.selection;
+        let anchorC = targetC;
+        if (extend && previous) {
+          if (previous.kind === 'cols') anchorC = previous.anchorC;
+          else if (previous.kind === 'all') anchorC = 0;
+          else if (previous.kind === 'rows') anchorC = 0;
+          else anchorC = previous.anchorC;
+        }
+        setSelection(buildSelection('cols', 0, anchorC, 0, targetC, sheet));
+        const selection = state.selection;
+        if (selection) ensureCellVisible(selection.activeR, selection.activeC);
+      }
+
+      function selectAllSheet() {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        setSelection(buildSelection('all', 0, 0, 0, 0, sheet));
+        ensureCellVisible(0, 0);
+      }
+
+      function selectedAddress() {
+        const sheet = currentSheet();
+        if (!hasCells(sheet) || !state.selection) return '—';
+        return columnLabel(state.selection.activeC) + getRowLabel(sheet, state.selection.activeR);
+      }
+
+      // ---------- Grid dimensions (delimited-only growth) ----------
+
+      function resizeDelimitedSheet(sheet, rows, cols) {
+        if (!sheet || sheet.fixed) return;
+        const targetRows = Math.max(1, Math.floor(Number(rows) || 1));
+        const targetCols = Math.max(1, Math.floor(Number(cols) || 1));
+        while (sheet.rows.length < targetRows) sheet.rows.push([]);
+        if (sheet.rows.length > targetRows) sheet.rows.length = targetRows;
+        for (const row of sheet.rows) {
+          while (row.length < targetCols) row.push('');
+          if (row.length > targetCols) row.length = targetCols;
+        }
+        sheet.rowCount = targetRows;
+        sheet.colCount = targetCols;
+      }
+
+      function growSheet(sheet, rows, cols) {
+        if (!sheet || sheet.fixed) return;
+        const targetRows = Math.max(1, sheet.rowCount || sheet.rows.length || 1, Math.floor(Number(rows) || 0));
+        const targetCols = Math.max(1, sheet.colCount || 1, Math.floor(Number(cols) || 0));
+        resizeDelimitedSheet(sheet, targetRows, targetCols);
+      }
+
+      // ---------- History (global, transaction based) ----------
+
+      function pushHistory(transaction) {
+        if (!transaction) return;
+        transaction.selectionBefore = cloneSelection(transaction.selectionBefore);
+        transaction.selectionAfter = cloneSelection(transaction.selectionAfter);
+        state.undoStack.push(transaction);
+        if (state.undoStack.length > MAX_HISTORY) state.undoStack.shift();
+        state.redoStack = [];
+        updateToolbarState();
+      }
+
+      function applyHistoryTransaction(transaction, direction) {
+        const sheet = state.sheets[transaction.sheetIndex];
+        if (!sheet) return false;
+        if (direction === 'undo') {
+          if (!sheet.fixed) {
+            growSheet(sheet, Math.max(sheet.rowCount, transaction.dimsAfter.rows),
+              Math.max(sheet.colCount, transaction.dimsAfter.cols));
+          }
+          for (const change of transaction.changes) {
+            if (sheet.rows[change.r] && change.c < sheet.rows[change.r].length) {
+              sheet.rows[change.r][change.c] = change.before;
+            }
+          }
+          if (!sheet.fixed) {
+            resizeDelimitedSheet(sheet, transaction.dimsBefore.rows, transaction.dimsBefore.cols);
+          }
+        } else {
+          if (!sheet.fixed) {
+            growSheet(sheet, Math.max(sheet.rowCount, transaction.dimsAfter.rows),
+              Math.max(sheet.colCount, transaction.dimsAfter.cols));
+          }
+          for (const change of transaction.changes) {
+            if (!sheet.rows[change.r]) sheet.rows[change.r] = [];
+            sheet.rows[change.r][change.c] = change.after;
+          }
+        }
+        return true;
+      }
+
+      // ---------- Virtualized grid rendering ----------
+
+      const cellPool = new Map();
+      const colHeadPool = new Map();
+      const rowHeadPool = new Map();
+      let renderRaf = 0;
+
+      function requestRender() {
+        if (renderRaf) return;
+        renderRaf = requestAnimationFrame(() => {
+          renderRaf = 0;
+          renderNow();
+        });
+      }
+
+      function clearGridDom() {
+        for (const element of cellPool.values()) element.remove();
+        cellPool.clear();
+        for (const element of colHeadPool.values()) element.remove();
+        colHeadPool.clear();
+        for (const element of rowHeadPool.values()) element.remove();
+        rowHeadPool.clear();
+        cellsLayerEl.replaceChildren();
+        colHeadLayerEl.replaceChildren();
+        rowHeadLayerEl.replaceChildren();
+      }
+
+      function reconcilePool(pool, layer, keys, createElement, updateElement) {
+        const wanted = new Set(keys);
+        for (const [key, element] of pool) {
+          if (!wanted.has(key)) {
+            element.remove();
+            pool.delete(key);
+          }
+        }
+        for (const key of keys) {
+          let element = pool.get(key);
+          if (!element) {
+            element = createElement(key);
+            pool.set(key, element);
+            layer.appendChild(element);
+          }
+          updateElement(element, key);
+        }
+      }
+
+      function emptyStateMessage() {
+        if (!state.initialized) return '正在等待宿主载入文档…';
+        if (!state.sheets.length) return '此工作簿没有工作表';
+        return '此工作表没有可显示的行或列';
+      }
+
+      function renderGridNow() {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) {
+          if (cellPool.size || colHeadPool.size || rowHeadPool.size
+            || cellsLayerEl.childElementCount || colHeadLayerEl.childElementCount
+            || rowHeadLayerEl.childElementCount) {
+            clearGridDom();
+          }
+          gridSpacerEl.style.width = '0px';
+          gridSpacerEl.style.height = '0px';
+          colHeadLayerEl.style.width = '0px';
+          rowHeadLayerEl.style.height = '0px';
+          colHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+          rowHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+          cornerButtonEl.classList.remove('selected');
+          emptyStateEl.textContent = emptyStateMessage();
+          emptyStateEl.hidden = false;
+          return;
+        }
+
+        emptyStateEl.hidden = true;
+        const rowH = rowHeight();
+        const viewportW = Math.max(1, gridViewportEl.clientWidth);
+        const viewportH = Math.max(1, gridViewportEl.clientHeight);
+        const scrollLeft = gridViewportEl.scrollLeft;
+        const scrollTop = gridViewportEl.scrollTop;
+        const contentWidth = sheet.colCount * COL_W;
+        const contentHeight = sheet.rowCount * rowH;
+        const maxScrollLeft = Math.max(0, contentWidth - viewportW);
+        const maxScrollTop = Math.max(0, contentHeight - viewportH);
+        const effectiveLeft = clamp(scrollLeft, 0, maxScrollLeft);
+        const effectiveTop = clamp(scrollTop, 0, maxScrollTop);
+
+        const colStart = Math.max(0, Math.floor(effectiveLeft / COL_W) - OVERSCAN_COLS);
+        const colEnd = Math.min(sheet.colCount - 1,
+          Math.max(colStart, Math.ceil((effectiveLeft + viewportW) / COL_W) - 1 + OVERSCAN_COLS));
+        const rowStart = Math.max(0, Math.floor(effectiveTop / rowH) - OVERSCAN_ROWS);
+        const rowEnd = Math.min(sheet.rowCount - 1,
+          Math.max(rowStart, Math.ceil((effectiveTop + viewportH) / rowH) - 1 + OVERSCAN_ROWS));
+
+        gridSpacerEl.style.width = contentWidth + 'px';
+        gridSpacerEl.style.height = contentHeight + 'px';
+        colHeadLayerEl.style.width = contentWidth + 'px';
+        rowHeadLayerEl.style.height = contentHeight + 'px';
+        colHeadLayerEl.style.transform = 'translate3d(' + (-scrollLeft) + 'px, 0, 0)';
+        rowHeadLayerEl.style.transform = 'translate3d(0, ' + (-scrollTop) + 'px, 0)';
+
+        const selection = state.selection;
+        const desiredCells = [];
+        for (let r = rowStart; r <= rowEnd; r++) {
+          for (let c = colStart; c <= colEnd; c++) desiredCells.push(r + ':' + c);
+        }
+
+        reconcilePool(cellPool, cellsLayerEl, desiredCells, key => {
+          const element = document.createElement('div');
+          const split = key.indexOf(':');
+          element.className = 'cell';
+          element.dataset.r = key.slice(0, split);
+          element.dataset.c = key.slice(split + 1);
+          return element;
+        }, (element, key) => {
+          const split = key.indexOf(':');
+          const r = Number(key.slice(0, split));
+          const c = Number(key.slice(split + 1));
+          const text = getCellValue(sheet, r, c);
+          if (element._text !== text) {
+            element.textContent = text;
+            element._text = text;
+          }
+          const selected = cellInSelection(selection, r, c);
+          const active = !!(selection && r === selection.activeR && c === selection.activeC);
+          const editing = !!(state.editing && state.editing.sheetIndex === state.currentSheet
+            && state.editing.r === r && state.editing.c === c);
+          const className = 'cell' + (selected ? ' selected' : '') + (active ? ' active' : '')
+            + (editing ? ' editing' : '');
+          if (element._cls !== className) {
+            element.className = className;
+            element._cls = className;
+          }
+          element.style.left = (c * COL_W) + 'px';
+          element.style.top = (r * rowH) + 'px';
+        });
+
+        const desiredCols = [];
+        for (let c = colStart; c <= colEnd; c++) desiredCols.push(String(c));
+        reconcilePool(colHeadPool, colHeadLayerEl, desiredCols, key => {
+          const element = document.createElement('div');
+          element.className = 'col-head';
+          element.dataset.col = key;
+          return element;
+        }, (element, key) => {
+          const c = Number(key);
+          const label = getColLabel(sheet, c);
+          if (element._text !== label) {
+            element.textContent = label;
+            element._text = label;
+          }
+          const selected = !!(selection
+            && (selection.kind === 'all' || selection.kind === 'cols' || selection.kind === 'cells')
+            && c >= selection.c0 && c <= selection.c1);
+          const active = !!(selection && selection.activeC === c);
+          const className = 'col-head' + (selected ? ' selected' : '') + (active ? ' active' : '');
+          if (element._cls !== className) {
+            element.className = className;
+            element._cls = className;
+          }
+          element.style.left = (c * COL_W) + 'px';
+          element.style.width = COL_W + 'px';
+        });
+
+        const desiredRows = [];
+        for (let r = rowStart; r <= rowEnd; r++) desiredRows.push(String(r));
+        reconcilePool(rowHeadPool, rowHeadLayerEl, desiredRows, key => {
+          const element = document.createElement('div');
+          element.className = 'row-head';
+          element.dataset.row = key;
+          return element;
+        }, (element, key) => {
+          const r = Number(key);
+          const label = getRowLabel(sheet, r);
+          if (element._text !== label) {
+            element.textContent = label;
+            element._text = label;
+          }
+          const selected = !!(selection
+            && (selection.kind === 'all' || selection.kind === 'rows' || selection.kind === 'cells')
+            && r >= selection.r0 && r <= selection.r1);
+          const active = !!(selection && selection.activeR === r);
+          const className = 'row-head' + (selected ? ' selected' : '') + (active ? ' active' : '');
+          if (element._cls !== className) {
+            element.className = className;
+            element._cls = className;
+          }
+          element.style.top = (r * rowH) + 'px';
+        });
+
+        cornerButtonEl.classList.toggle('selected', !!(selection && selection.kind === 'all'));
+      }
+
+      // ---------- Chrome/status UI ----------
+
+      function updateToolbarState() {
+        const hasSelection = !!(currentSheet() && state.selection && hasCells(currentSheet()));
+        const ready = state.initialized;
+        toolButtons.undo.disabled = !ready || state.undoStack.length === 0;
+        toolButtons.redo.disabled = !ready || state.redoStack.length === 0;
+        toolButtons.cut.disabled = !hasSelection;
+        toolButtons.copy.disabled = !hasSelection;
+        toolButtons.paste.disabled = !hasSelection;
+        toolButtons.clear.disabled = !hasSelection;
+        toolButtons.stats.disabled = !hasSelection;
+        toolButtons.wrap.disabled = !ready;
+        toolButtons.wrap.setAttribute('aria-pressed', state.wrap ? 'true' : 'false');
+      }
+
+      function updateMetaUI() {
+        if (!state.initialized) {
+          docTitleEl.textContent = '表格编辑器';
+          docTitleEl.title = '表格编辑器';
+          modeBadgeEl.textContent = '—';
+          dirtyBadgeEl.classList.remove('dirty');
+          dirtyBadgeEl.title = '尚未载入文档';
+          dirtyTextEl.textContent = '未载入';
+          document.title = 'AsakoView 表格编辑器';
+          return;
+        }
+        const title = state.title || '表格编辑器';
+        docTitleEl.textContent = title;
+        docTitleEl.title = title;
+        modeBadgeEl.textContent = state.mode === 'xlsx' ? 'XLSX' : (state.delimiter === '\t' ? 'TSV' : 'CSV');
+        dirtyBadgeEl.classList.toggle('dirty', state.dirty);
+        dirtyBadgeEl.title = state.dirty ? '有未保存的修改' : '没有未保存的修改';
+        dirtyTextEl.textContent = state.dirty ? '未保存' : '已保存';
+        document.title = title + (state.dirty ? ' *' : '') + ' · AsakoView';
+      }
+
+      function updateStatusUI() {
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (hasCells(sheet) && selection) {
+          cellAddressEl.textContent = selectedAddress();
+          selectionInfoEl.textContent = '选区 ' + (selection.r1 - selection.r0 + 1) + '×' + (selection.c1 - selection.c0 + 1);
+        } else {
+          cellAddressEl.textContent = '—';
+          selectionInfoEl.textContent = '选区 0×0';
+        }
+        statusNoticeEl.textContent = state.notice || '';
+        statusNoticeEl.title = state.notice || '';
+        if (state.statsText) {
+          statusStatsEl.textContent = state.statsText;
+          statusStatsEl.title = state.statsText;
+          statusStatsEl.hidden = false;
+        } else {
+          statusStatsEl.textContent = '';
+          statusStatsEl.title = '';
+          statusStatsEl.hidden = true;
+        }
+      }
+
+      function renderNow() {
+        if (renderRaf) {
+          cancelAnimationFrame(renderRaf);
+          renderRaf = 0;
+        }
+        renderGridNow();
+        updateStatusUI();
+        updateToolbarState();
+        updateMetaUI();
+      }
+
+      function setNotice(message) {
+        state.notice = message;
+        requestRender();
+      }
+
+      function updateSheetTabsUI() {
+        const tabs = sheetTabsEl.querySelectorAll('.sheet-tab');
+        tabs.forEach(tab => {
+          const index = Number(tab.dataset.sheetIndex);
+          const active = index === state.currentSheet;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+      }
+
+      function rebuildSheetTabs() {
+        sheetTabsEl.replaceChildren();
+        if (state.mode !== 'xlsx') {
+          sheetTabsEl.hidden = true;
+          return;
+        }
+        sheetTabsEl.hidden = false;
+        if (!state.sheets.length) {
+          const empty = document.createElement('span');
+          empty.className = 'sheet-tabs-empty';
+          empty.textContent = '没有工作表';
+          sheetTabsEl.appendChild(empty);
+          return;
+        }
+        state.sheets.forEach((sheet, index) => {
+          const button = document.createElement('button');
+          const label = sheetDisplayName(sheet, index);
+          button.type = 'button';
+          button.className = 'sheet-tab';
+          button.dataset.sheetIndex = String(index);
+          button.setAttribute('role', 'tab');
+          button.textContent = label;
+          button.title = label;
+          button.addEventListener('click', () => {
+            if (!state.initialized) return;
+            switchSheet(index);
+          });
+          sheetTabsEl.appendChild(button);
+        });
+        updateSheetTabsUI();
+      }
+
+      function emitContent() {
+        const text = computeCurrentText();
+        state.dirty = state.savedText === null || text !== state.savedText;
+        postHost({ type: 'content', text: text, dirty: state.dirty });
+        updateMetaUI();
+        updateToolbarState();
+        return text;
+      }
+
+      // ---------- Scrolling + keyboard movement ----------
+
+      function ensureCellVisible(r, c) {
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        const rowH = rowHeight();
+        const viewportW = gridViewportEl.clientWidth;
+        const viewportH = gridViewportEl.clientHeight;
+        const cellLeft = c * COL_W;
+        const cellRight = cellLeft + COL_W;
+        const cellTop = r * rowH;
+        const cellBottom = cellTop + rowH;
+        let left = gridViewportEl.scrollLeft;
+        let top = gridViewportEl.scrollTop;
+        let nextLeft = left;
+        let nextTop = top;
+        if (cellLeft < left) nextLeft = cellLeft;
+        else if (cellRight > left + viewportW) nextLeft = cellRight - viewportW;
+        if (cellTop < top) nextTop = cellTop;
+        else if (cellBottom > top + viewportH) nextTop = cellBottom - viewportH;
+        const maxLeft = Math.max(0, sheet.colCount * COL_W - viewportW);
+        const maxTop = Math.max(0, sheet.rowCount * rowH - viewportH);
+        nextLeft = clamp(nextLeft, 0, maxLeft);
+        nextTop = clamp(nextTop, 0, maxTop);
+        if (nextLeft !== left) gridViewportEl.scrollLeft = nextLeft;
+        if (nextTop !== top) gridViewportEl.scrollTop = nextTop;
+      }
+
+      function ensureSelectionVisible() {
+        if (state.selection) ensureCellVisible(state.selection.activeR, state.selection.activeC);
+      }
+
+      function moveActiveAndCollapse(direction) {
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) return;
+        let r = selection.activeR;
+        let c = selection.activeC;
+        if (direction === 'down') {
+          r = clamp(r + 1, 0, sheet.rowCount - 1);
+        } else if (direction === 'up') {
+          r = clamp(r - 1, 0, sheet.rowCount - 1);
+        } else if (direction === 'right') {
+          if (c < sheet.colCount - 1) c += 1;
+          else if (r < sheet.rowCount - 1) { r += 1; c = 0; }
+        } else if (direction === 'left') {
+          if (c > 0) c -= 1;
+          else if (r > 0) { r -= 1; c = sheet.colCount - 1; }
+        }
+        state.selection = buildSelection('cells', r, c, r, c, sheet);
+        state.statsText = '';
+        ensureCellVisible(r, c);
+        requestRender();
+      }
+
+      function moveArrow(extend, dr, dc) {
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) return;
+        const activeR = selection.activeR;
+        const activeC = selection.activeC;
+        const nextR = clamp(activeR + dr, 0, sheet.rowCount - 1);
+        const nextC = clamp(activeC + dc, 0, sheet.colCount - 1);
+        if (extend) {
+          if (nextR === activeR && nextC === activeC) return;
+          state.selection = buildSelection('cells', selection.anchorR, selection.anchorC, nextR, nextC, sheet);
+        } else {
+          state.selection = buildSelection('cells', nextR, nextC, nextR, nextC, sheet);
+        }
+        state.statsText = '';
+        ensureCellVisible(nextR, nextC);
+        requestRender();
+      }
+
+      // ---------- Editing ----------
+
+      function autoGrowEditor(ed) {
+        if (!ed || !ed.el || !ed.el.isConnected) return;
+        const element = ed.el;
+        const minHeight = rowHeight();
+        element.style.height = 'auto';
+        let needed = element.scrollHeight + 2;
+        if (!Number.isFinite(needed) || needed < minHeight) needed = minHeight;
+        element.style.height = Math.min(MAX_EDITOR_H, needed) + 'px';
+        element.style.overflowY = needed > MAX_EDITOR_H ? 'auto' : 'hidden';
+      }
+
+      function startEdit(options) {
+        const opts = options || {};
+        if (!state.initialized) return;
+        const sheetBefore = currentSheet();
+        if (!hasCells(sheetBefore) || !state.selection) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) return;
+        const r = selection.activeR;
+        const c = selection.activeC;
+        if (r < 0 || r >= sheet.rowCount || c < 0 || c >= sheet.colCount) return;
+
+        const selectionBefore = cloneSelection(selection);
+        const original = getCellValue(sheet, r, c);
+        const replace = !!opts.replace;
+        const value = replace
+          ? String(opts.initialValue === null || opts.initialValue === undefined ? '' : opts.initialValue)
+          : original;
+
+        // Editing works on one active cell; keep the old selection for Esc / undo.
+        state.selection = buildSelection('cells', r, c, r, c, sheet);
+        state.statsText = '';
+        ensureCellVisible(r, c);
+
+        const editor = document.createElement('textarea');
+        const ed = {
+          r: r, c: c, sheetIndex: state.currentSheet, original: original,
+          selectionBefore: selectionBefore, composing: false, el: editor
+        };
+        editor.className = 'cell-editor';
+        editor.value = value;
+        editor.rows = 1;
+        editor.wrap = 'soft';
+        editor.setAttribute('spellcheck', 'false');
+        editor.setAttribute('autocomplete', 'off');
+        editor.setAttribute('autocapitalize', 'off');
+        editor.setAttribute('autocorrect', 'off');
+        editor.setAttribute('aria-label', '编辑单元格 ' + columnLabel(c) + getRowLabel(sheet, r));
+        editor.style.left = (c * COL_W) + 'px';
+        editor.style.top = (r * rowHeight()) + 'px';
+        editor.style.width = COL_W + 'px';
+        editor.style.height = rowHeight() + 'px';
+        state.editing = ed;
+
+        editor.addEventListener('keydown', event => handleEditorKeyDown(event, ed));
+        editor.addEventListener('input', () => { autoGrowEditor(ed); });
+        editor.addEventListener('compositionstart', () => { ed.composing = true; });
+        editor.addEventListener('compositionend', () => {
+          ed.composing = false;
+          autoGrowEditor(ed);
+        });
+        editor.addEventListener('blur', () => {
+          if (state.editing !== ed) return;
+          commitEdit({ move: null, restoreFocus: false });
+        });
+        gridViewportEl.appendChild(editor);
+        autoGrowEditor(ed);
+        focusNoScroll(editor);
+        try { editor.setSelectionRange(editor.value.length, editor.value.length); } catch (err) { /* ignore */ }
+
+        state.notice = replace ? '正在编辑（输入将替换原格内容）' : '正在编辑（Enter 提交，Esc 取消）';
+        updateToolbarState();
+        requestRender();
+      }
+
+      function handleEditorKeyDown(event, ed) {
+        event.stopPropagation();
+        if (state.editing !== ed) return;
+        if (ed.composing || event.isComposing || event.keyCode === 229) return;
+        const key = event.key;
+        const ctrl = event.ctrlKey || event.metaKey;
+        const alt = event.altKey;
+
+        if (ctrl && !alt && (key === 's' || key === 'S')) {
+          event.preventDefault();
+          requestSave(!!event.shiftKey);
+          return;
+        }
+        if (ctrl && !alt && (key === 'e' || key === 'E')) {
+          event.preventDefault();
+          requestHostAction(state.mode === 'xlsx' ? 'exitEdit' : 'toggleSource');
+          return;
+        }
+        if (key === 'Enter' && !event.shiftKey && !ctrl && !alt) {
+          event.preventDefault();
+          commitEdit({ move: 'down', restoreFocus: true });
+          return;
+        }
+        if (key === 'Enter' && event.shiftKey && !ctrl && !alt) {
+          event.preventDefault();
+          const element = ed.el;
+          const start = typeof element.selectionStart === 'number' ? element.selectionStart : element.value.length;
+          const end = typeof element.selectionEnd === 'number' ? element.selectionEnd : start;
+          element.setRangeText('\n', start, end, 'end');
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        if (key === 'Tab' && !ctrl && !alt) {
+          event.preventDefault();
+          commitEdit({ move: event.shiftKey ? 'left' : 'right', restoreFocus: true });
+          return;
+        }
+        if (key === 'Escape' && !ctrl && !alt) {
+          event.preventDefault();
+          cancelEdit();
+        }
+      }
+
+      function commitEdit(options) {
+        const opts = options || {};
+        const move = opts.move || null;
+        const restoreFocus = opts.restoreFocus !== false;
+        const emit = opts.emit !== false;
+        const ed = state.editing;
+        if (!ed) return null;
+        const value = ed.el.value;
+        state.editing = null;
+        ed.el.remove();
+
+        const sheet = state.sheets[ed.sheetIndex];
+        const canCommit = !!(sheet && state.currentSheet === ed.sheetIndex
+          && sheet.rows[ed.r] && ed.c < sheet.rows[ed.r].length);
+        let transaction = null;
+        if (canCommit && value !== ed.original) {
+          const dims = sheetDims(sheet);
+          const selectionAfter = cloneSelection(state.selection)
+            || buildSelection('cells', ed.r, ed.c, ed.r, ed.c, sheet);
+          sheet.rows[ed.r][ed.c] = value;
+          transaction = {
+            type: 'cells', sheetIndex: ed.sheetIndex, label: '编辑单元格',
+            changes: [{ r: ed.r, c: ed.c, before: ed.original, after: value }],
+            dimsBefore: cloneDims(dims), dimsAfter: cloneDims(dims),
+            selectionBefore: ed.selectionBefore ? cloneSelection(ed.selectionBefore) : cloneSelection(selectionAfter),
+            selectionAfter: cloneSelection(selectionAfter)
+          };
+          pushHistory(transaction);
+          state.statsText = '';
+          state.notice = '已提交编辑';
+          if (emit) emitContent();
+        }
+
+        if (move) moveActiveAndCollapse(move);
+        if (transaction) transaction.selectionAfter = cloneSelection(state.selection);
+        if (restoreFocus) focusGrid();
+        updateToolbarState();
+        requestRender();
+        return transaction;
+      }
+
+      function cancelEdit() {
+        const ed = state.editing;
+        if (!ed) return;
+        state.editing = null;
+        ed.el.remove();
+        restoreSelection(ed.selectionBefore);
+        if (!state.selection && hasCells(currentSheet())) {
+          state.selection = buildSelection('cells', ed.r, ed.c, ed.r, ed.c, currentSheet());
+        }
+        state.statsText = '';
+        state.notice = '已取消编辑';
+        if (state.selection) ensureSelectionVisible();
+        focusGrid();
+        renderNow();
+      }
+
+      // ---------- Wrap + clear ----------
+
+      function toggleWrap() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        const sheet = currentSheet();
+        const oldRowH = rowHeight();
+        const topRow = oldRowH > 0 ? Math.floor(gridViewportEl.scrollTop / oldRowH) : 0;
+        state.wrap = !state.wrap;
+        appEl.classList.toggle('wrap-mode', state.wrap);
+        clearGridDom();
+        state.notice = state.wrap ? '已开启自动换行（行高 64px）' : '已关闭自动换行（行高 24px）';
+        renderNow();
+        if (hasCells(sheet)) {
+          const newRowH = rowHeight();
+          const maxTop = Math.max(0, sheet.rowCount * newRowH - gridViewportEl.clientHeight);
+          const targetTop = clamp(topRow * newRowH, 0, maxTop);
+          if (gridViewportEl.scrollTop !== targetTop) {
+            gridViewportEl.scrollTop = targetTop;
+            renderNow();
+          }
+        }
+        updateToolbarState();
+        focusGrid();
+      }
+
+      function clearSelectedCells(label) {
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) return 0;
+        const changes = [];
+        for (let r = selection.r0; r <= selection.r1; r++) {
+          for (let c = selection.c0; c <= selection.c1; c++) {
+            const before = getCellValue(sheet, r, c);
+            if (before !== '') changes.push({ r: r, c: c, before: before, after: '' });
+          }
+        }
+        if (!changes.length) return 0;
+        for (const change of changes) sheet.rows[change.r][change.c] = '';
+        const dims = sheetDims(sheet);
+        const transaction = {
+          type: 'cells', sheetIndex: state.currentSheet, label: label || '清除',
+          changes: changes,
+          dimsBefore: cloneDims(dims), dimsAfter: cloneDims(dims),
+          selectionBefore: cloneSelection(selection), selectionAfter: cloneSelection(selection)
+        };
+        pushHistory(transaction);
+        state.statsText = '';
+        emitContent();
+        requestRender();
+        return changes.length;
+      }
+
+      function clearSelectionAction() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        const count = clearSelectedCells('清除');
+        state.notice = count ? '已清除选区内的 ' + count + ' 个非空单元格' : '选区内没有可清除的内容';
+        updateToolbarState();
+        renderNow();
+      }
+
+      // ---------- Clipboard: copy, cut, paste ----------
+
+      function getSelectionMatrix(sheet, selection) {
+        const matrix = [];
+        if (!sheet || !selection) return matrix;
+        for (let r = selection.r0; r <= selection.r1; r++) {
+          const row = [];
+          for (let c = selection.c0; c <= selection.c1; c++) {
+            row.push(getCellValue(sheet, r, c));
+          }
+          matrix.push(row);
+        }
+        return matrix;
+      }
+
+      function copySelection(cut) {
+        if (!state.initialized) return false;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) {
+          setNotice('没有可复制的单元格');
+          return false;
+        }
+        const matrix = getSelectionMatrix(sheet, selection);
+        const rows = matrix.length;
+        const cols = matrix.length ? matrix[0].length : 0;
+        const text = serializeTSV(matrix);
+        state.internalClipboard = text;
+        postHost({ type: 'clipboardSet', text: text });
+        if (!hasHost) {
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              const promise = navigator.clipboard.writeText(text);
+              if (promise && typeof promise.catch === 'function') promise.catch(() => {});
+            }
+          } catch (err) { /* optional system clipboard is best-effort */ }
+        }
+
+        let notice = (cut ? '已剪切 ' : '已复制 ') + rows + '×' + cols + ' 单元格';
+        if (cut) {
+          const cleared = clearSelectedCells('剪切');
+          if (!cleared) notice += '（选区内没有可清除的内容）';
+        }
+        state.notice = notice;
+        updateToolbarState();
+        requestRender();
+        return true;
+      }
+
+      function nextPasteId() {
+        state.pasteSeq += 1;
+        return 'paste-' + Date.now().toString(36) + '-' + state.pasteSeq.toString(36)
+          + '-' + Math.random().toString(36).slice(2, 8);
+      }
+
+      function clearPendingPastes() {
+        for (const request of state.pendingPastes.values()) {
+          if (request.timer) clearTimeout(request.timer);
+          request.timer = 0;
+          request.done = true;
+        }
+        state.pendingPastes.clear();
+      }
+
+      function pasteFromClipboard() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) {
+          setNotice('没有可粘贴的位置');
+          return;
+        }
+        const id = nextPasteId();
+        const request = {
+          id: id,
+          done: false,
+          timer: 0,
+          target: {
+            sheetIndex: state.currentSheet,
+            r: selection.activeR,
+            c: selection.activeC,
+            selectionBefore: cloneSelection(selection)
+          }
+        };
+        state.pendingPastes.set(id, request);
+        let delivered = false;
+        try { delivered = !!postHost({ type: 'clipboardGet', id: id }); }
+        catch (err) { delivered = false; }
+
+        if (hasHost && delivered) {
+          if (state.pendingPastes.get(id) === request) {
+            request.timer = setTimeout(() => {
+              if (state.pendingPastes.get(id) !== request) return;
+              state.pendingPastes.delete(id);
+              request.timer = 0;
+              if (request.done) return;
+              request.done = true;
+              if (state.internalClipboard !== '') {
+                applyPastedText(state.internalClipboard, request.target, '宿主未响应，已使用内部剪贴板');
+              } else {
+                setNotice('读取剪贴板超时');
+              }
+            }, CLIPBOARD_TIMEOUT_MS);
+            setNotice('正在读取剪贴板…');
+          }
+          return;
+        }
+
+        if (state.pendingPastes.get(id) === request) {
+          state.pendingPastes.delete(id);
+          request.done = true;
+          fallbackPasteWithoutHost(request);
+        }
+      }
+
+      function fallbackPasteWithoutHost(request) {
+        if (state.internalClipboard !== '') {
+          applyPastedText(state.internalClipboard, request.target, null);
+          return;
+        }
+        if (!hasHost && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+          let settled = false;
+          let timer = 0;
+          const finish = (text, ok) => {
+            if (settled || request.done) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            if (ok && typeof text === 'string' && text !== '') {
+              applyPastedText(text, request.target, null);
+              return;
+            }
+            if (ok && text === '' && state.internalClipboard !== '') {
+              applyPastedText(state.internalClipboard, request.target, null);
+              return;
+            }
+            setNotice(ok ? '剪贴板为空' : '无法读取系统剪贴板');
+          };
+          try {
+            timer = setTimeout(() => finish('', false), NAV_CLIPBOARD_TIMEOUT_MS);
+            Promise.resolve().then(() => navigator.clipboard.readText()).then(
+              text => finish(text, true),
+              () => finish('', false)
+            );
+          } catch (err) {
+            finish('', false);
+          }
+          return;
+        }
+        setNotice(hasHost ? '无法读取剪贴板' : '剪贴板为空');
+      }
+
+      function handleClipboardResponse(message) {
+        const id = message.id === null || message.id === undefined ? '' : String(message.id);
+        const request = state.pendingPastes.get(id);
+        if (!request) return;
+        if (request.timer) {
+          clearTimeout(request.timer);
+          request.timer = 0;
+        }
+        state.pendingPastes.delete(id);
+        request.done = true;
+        const text = message.text === null || message.text === undefined ? '' : String(message.text);
+        applyPastedText(text, request.target, null);
+      }
+
+      function applyPastedText(text, target, fallbackPrefix) {
+        const source = text === null || text === undefined ? '' : String(text);
+        if (source === '') {
+          setNotice(fallbackPrefix ? fallbackPrefix + '；剪贴板为空' : '剪贴板为空');
+          return false;
+        }
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        const sheet = state.sheets[target.sheetIndex];
+        if (!sheet) {
+          setNotice('目标工作表已不存在');
+          return false;
+        }
+        if (!hasCells(sheet)) {
+          setNotice('目标工作表没有可写入的单元格');
+          return false;
+        }
+        const matrix = parseClipboardMatrix(source);
+        const pasteRows = matrix.length;
+        const pasteCols = matrix[0].length;
+        const tr = clamp(Math.floor(Number(target.r) || 0), 0, sheet.rowCount - 1);
+        const tc = clamp(Math.floor(Number(target.c) || 0), 0, sheet.colCount - 1);
+        const dimsBefore = sheetDims(sheet);
+        let dimsAfter = cloneDims(dimsBefore);
+        let writtenRows = pasteRows;
+        let writtenCols = pasteCols;
+        let truncated = false;
+        if (sheet.fixed) {
+          const availableRows = Math.max(0, sheet.rowCount - tr);
+          const availableCols = Math.max(0, sheet.colCount - tc);
+          writtenRows = Math.min(pasteRows, availableRows);
+          writtenCols = Math.min(pasteCols, availableCols);
+          truncated = pasteRows > availableRows || pasteCols > availableCols;
+        } else {
+          dimsAfter = {
+            rows: Math.max(dimsBefore.rows, tr + writtenRows),
+            cols: Math.max(dimsBefore.cols, tc + writtenCols)
+          };
+        }
+        if (writtenRows <= 0 || writtenCols <= 0) {
+          setNotice('粘贴超出工作表范围，没有可写入的单元格');
+          return false;
+        }
+
+        const changes = [];
+        for (let i = 0; i < writtenRows; i++) {
+          for (let j = 0; j < writtenCols; j++) {
+            const r = tr + i;
+            const c = tc + j;
+            const insideOld = r < dimsBefore.rows && c < dimsBefore.cols;
+            const before = insideOld ? getCellValue(sheet, r, c) : '';
+            const after = matrix[i][j] === null || matrix[i][j] === undefined ? '' : String(matrix[i][j]);
+            if (before !== after) changes.push({ r: r, c: c, before: before, after: after });
+          }
+        }
+        const dimsChanged = dimsAfter.rows !== dimsBefore.rows || dimsAfter.cols !== dimsBefore.cols;
+        const hasChange = dimsChanged || changes.length > 0;
+        if (!sheet.fixed && dimsChanged) growSheet(sheet, dimsAfter.rows, dimsAfter.cols);
+        const afterSelection = buildSelection('cells', tr, tc,
+          tr + writtenRows - 1, tc + writtenCols - 1, sheet);
+        if (afterSelection) {
+          afterSelection.activeR = tr;
+          afterSelection.activeC = tc;
+        }
+        const isCurrentTarget = state.currentSheet === target.sheetIndex;
+
+        if (!hasChange) {
+          if (isCurrentTarget && afterSelection) setSelection(afterSelection);
+          let base = truncated
+            ? '粘贴超出工作表范围，已写入现有区域（' + writtenRows + '×' + writtenCols + '）'
+            : '粘贴内容未产生变化';
+          if (fallbackPrefix) base = fallbackPrefix + '；' + base;
+          state.notice = base;
+          requestRender();
+          return false;
+        }
+
+        for (const change of changes) sheet.rows[change.r][change.c] = change.after;
+        const transaction = {
+          type: 'cells', sheetIndex: target.sheetIndex, label: '粘贴',
+          changes: changes,
+          dimsBefore: dimsBefore, dimsAfter: dimsAfter,
+          selectionBefore: target.selectionBefore ? cloneSelection(target.selectionBefore) : null,
+          selectionAfter: afterSelection ? cloneSelection(afterSelection) : null
+        };
+        pushHistory(transaction);
+        state.statsText = '';
+        if (isCurrentTarget && afterSelection) {
+          state.selection = afterSelection;
+          ensureCellVisible(tr, tc);
+        }
+        let notice = truncated
+          ? '粘贴超出工作表范围，已写入现有区域（' + writtenRows + '×' + writtenCols + '）'
+          : '已粘贴 ' + writtenRows + '×' + writtenCols + ' 单元格';
+        if (!isCurrentTarget) notice += '（工作表：' + sheetDisplayName(sheet, target.sheetIndex) + '）';
+        if (fallbackPrefix) notice = fallbackPrefix + '；' + notice;
+        state.notice = notice;
+        emitContent();
+        renderNow();
+        return true;
+      }
+
+      function focusGrid() {
+        focusNoScroll(gridViewportEl);
+      }
+
+      // ---------- Sheet switching + undo/redo ----------
+
+      function resetViewForSheetChange() {
+        clearGridDom();
+        gridViewportEl.scrollLeft = 0;
+        gridViewportEl.scrollTop = 0;
+        colHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+        rowHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+      }
+
+      function jumpToSheetForHistory(index) {
+        if (index === state.currentSheet) return false;
+        state.currentSheet = index;
+        postHost({ type: 'sheet', index: index });
+        state.selection = null;
+        state.drag = null;
+        state.statsText = '';
+        resetViewForSheetChange();
+        updateSheetTabsUI();
+        return true;
+      }
+
+      function switchSheet(index) {
+        if (!state.initialized || index < 0 || index >= state.sheets.length) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        if (index === state.currentSheet) {
+          updateSheetTabsUI();
+          focusGrid();
+          return;
+        }
+        state.currentSheet = index;
+        postHost({ type: 'sheet', index: index });
+        state.drag = null;
+        state.statsText = '';
+        const sheet = state.sheets[index];
+        state.selection = hasCells(sheet) ? buildSelection('cells', 0, 0, 0, 0, sheet) : null;
+        resetViewForSheetChange();
+        state.notice = '已切换到工作表「' + sheetDisplayName(sheet, index) + '」';
+        updateSheetTabsUI();
+        renderNow();
+        focusGrid();
+      }
+
+      function undo() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        if (!state.undoStack.length) {
+          updateToolbarState();
+          return;
+        }
+        const transaction = state.undoStack[state.undoStack.length - 1];
+        if (!state.sheets[transaction.sheetIndex]) {
+          updateToolbarState();
+          return;
+        }
+        state.undoStack.pop();
+        if (!applyHistoryTransaction(transaction, 'undo')) {
+          state.undoStack.push(transaction);
+          updateToolbarState();
+          return;
+        }
+        state.redoStack.push(transaction);
+        const switched = state.currentSheet !== transaction.sheetIndex
+          ? jumpToSheetForHistory(transaction.sheetIndex) : false;
+        restoreSelection(transaction.selectionBefore);
+        ensureSelectionFallback();
+        state.statsText = '';
+        const name = sheetDisplayName(state.sheets[transaction.sheetIndex], transaction.sheetIndex);
+        state.notice = switched
+          ? '已撤销（工作表：' + name + '）'
+          : '已撤销：' + (transaction.label || '上一步操作');
+        emitContent();
+        if (state.selection) ensureSelectionVisible();
+        focusGrid();
+        renderNow();
+      }
+
+      function redo() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        if (!state.redoStack.length) {
+          updateToolbarState();
+          return;
+        }
+        const transaction = state.redoStack[state.redoStack.length - 1];
+        if (!state.sheets[transaction.sheetIndex]) {
+          updateToolbarState();
+          return;
+        }
+        state.redoStack.pop();
+        if (!applyHistoryTransaction(transaction, 'redo')) {
+          state.redoStack.push(transaction);
+          updateToolbarState();
+          return;
+        }
+        state.undoStack.push(transaction);
+        if (state.undoStack.length > MAX_HISTORY) state.undoStack.shift();
+        const switched = state.currentSheet !== transaction.sheetIndex
+          ? jumpToSheetForHistory(transaction.sheetIndex) : false;
+        restoreSelection(transaction.selectionAfter);
+        ensureSelectionFallback();
+        state.statsText = '';
+        const name = sheetDisplayName(state.sheets[transaction.sheetIndex], transaction.sheetIndex);
+        state.notice = switched
+          ? '已重做（工作表：' + name + '）'
+          : '已重做：' + (transaction.label || '上一步操作');
+        emitContent();
+        if (state.selection) ensureSelectionVisible();
+        focusGrid();
+        renderNow();
+      }
+
+      // ---------- Selection statistics ----------
+
+      function parseNumericCell(raw) {
+        const text = String(raw === null || raw === undefined ? '' : raw).trim();
+        if (text === '' || text.charAt(0) === '=') return null;
+        let value;
+        if (/^[+-]?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:[eE][+-]?\d+)?$/.test(text)) {
+          value = Number(text);
+        } else if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(text)) {
+          value = Number(text.replace(/,/g, ''));
+        } else {
+          return null;
+        }
+        return Number.isFinite(value) ? value : null;
+      }
+
+      function formatStatNumber(value) {
+        if (!Number.isFinite(value)) return '—';
+        if (value === 0) return '0';
+        const abs = Math.abs(value);
+        let output;
+        if (abs >= 1e11) output = Number(value.toPrecision(12));
+        else output = Math.round(value * 1e10) / 1e10;
+        if (output === 0 || Object.is(output, -0)) return '0';
+        return String(output);
+      }
+
+      function showSelectionStats() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true });
+        const sheet = currentSheet();
+        const selection = state.selection;
+        if (!hasCells(sheet) || !selection) {
+          state.statsText = '选区没有数值';
+          state.notice = '已统计当前选区';
+          renderNow();
+          return;
+        }
+        let count = 0;
+        let sum = 0;
+        let compensation = 0;
+        for (let r = selection.r0; r <= selection.r1; r++) {
+          for (let c = selection.c0; c <= selection.c1; c++) {
+            const number = parseNumericCell(getCellValue(sheet, r, c));
+            if (number === null) continue;
+            count += 1;
+            const y = number - compensation;
+            const t = sum + y;
+            compensation = (t - sum) - y;
+            sum = t;
+          }
+        }
+        if (count === 0) {
+          state.statsText = '选区没有数值';
+        } else {
+          state.statsText = '数值个数 ' + count
+            + ' · 合计 ' + formatStatNumber(sum)
+            + ' · 平均 ' + formatStatNumber(sum / count);
+        }
+        state.notice = '已统计当前选区';
+        focusGrid();
+        renderNow();
+      }
+
+      // ---------- Save messages from/to host ----------
+
+      function requestSave(saveAs) {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true, emit: false });
+        emitContent();
+        postHost({ type: 'save', saveAs: !!saveAs });
+        state.notice = saveAs ? '已请求另存为' : '正在保存…';
+        focusGrid();
+        renderNow();
+      }
+
+      function handleSaved() {
+        if (!state.initialized) {
+          state.dirty = false;
+          updateMetaUI();
+          return;
+        }
+        state.savedText = computeCurrentText();
+        state.dirty = false;
+        state.notice = '已保存';
+        updateMetaUI();
+        updateToolbarState();
+        requestRender();
+      }
+
+      function requestHostAction(action) {
+        if (!state.initialized) return;
+        if (action !== 'toggleSource' && action !== 'exitEdit') return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: true, emit: false });
+        emitContent();
+        postHost({ type: 'action', action: action });
+        renderNow();
+      }
+
+      // ---------- Host messages ----------
+
+      function resetForInit() {
+        if (state.editing) {
+          const ed = state.editing;
+          state.editing = null;
+          try { ed.el.remove(); } catch (err) { /* ignore */ }
+        }
+        clearPendingPastes();
+        state.drag = null;
+        clearGridDom();
+      }
+
+      function handleInit(message) {
+        resetForInit();
+        const mode = message.mode === 'xlsx' ? 'xlsx' : 'delimited';
+        const delimiter = message.delimiter === '\t' ? '\t' : ',';
+        applyTheme(message.theme);
+        state.mode = mode;
+        state.title = typeof message.title === 'string' ? message.title : '';
+        state.delimiter = delimiter;
+        state.finalNewline = false;
+        state.wrap = false;
+        appEl.classList.remove('wrap-mode');
+        state.statsText = '';
+        state.undoStack = [];
+        state.redoStack = [];
+
+        if (mode === 'delimited') {
+          const source = message.text === null || message.text === undefined ? '' : String(message.text);
+          const parsed = parseDelimitedEx(source, delimiter);
+          const rows = parsed.rows.map(row => row.slice());
+          let colCount = 1;
+          for (const row of rows) colCount = Math.max(colCount, row.length);
+          for (const row of rows) {
+            while (row.length < colCount) row.push('');
+          }
+          if (!rows.length) rows.push(new Array(colCount).fill(''));
+          state.finalNewline = parsed.finalNewline;
+          state.sheets = [{
+            mode: 'delimited', fixed: false, name: '', rows: rows, rowCount: rows.length,
+            colCount: colCount, cols: [], rowNumbers: []
+          }];
+        } else {
+          state.sheets = createXlsxSheets(message);
+        }
+
+        let initialSheet = 0;
+        if (mode === 'xlsx' && state.sheets.length) {
+          const requestedSheet = Number(message.sheetIndex);
+          if (Number.isInteger(requestedSheet)
+            && requestedSheet >= 0 && requestedSheet < state.sheets.length) {
+            initialSheet = requestedSheet;
+          }
+        }
+        state.currentSheet = state.sheets.length ? initialSheet : -1;
+        state.initialized = true;
+        state.selection = hasCells(currentSheet())
+          ? buildSelection('cells', 0, 0, 0, 0, currentSheet()) : null;
+        state.editing = null;
+        state.drag = null;
+        state.notice = '双击编辑，或直接输入替换当前格';
+        gridViewportEl.scrollLeft = 0;
+        gridViewportEl.scrollTop = 0;
+        colHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+        rowHeadLayerEl.style.transform = 'translate3d(0, 0, 0)';
+        state.dirty = !!message.dirty;
+        state.savedText = state.dirty ? null : computeCurrentText();
+        rebuildSheetTabs();
+        renderNow();
+        focusGrid();
+      }
+
+      function handleHostMessage(data) {
+        let message = data;
+        if (typeof message === 'string') {
+          try { message = JSON.parse(message); } catch (err) { return; }
+        }
+        if (!message || typeof message !== 'object') return;
+        switch (message.type) {
+          case 'init': handleInit(message); break;
+          case 'theme': applyTheme(message.theme); break;
+          case 'requestSave': requestSave(!!message.saveAs); break;
+          case 'saved': handleSaved(); break;
+          case 'clipboard': handleClipboardResponse(message); break;
+          case 'requestAction':
+            requestHostAction(message.action);
+            break;
+          default: break;
+        }
+      }
+
+      // ---------- Pointer + keyboard events ----------
+
+      function handleToolbarClick(event) {
+        const target = event.target;
+        const button = target && target.closest ? target.closest('button[data-action]') : null;
+        if (!button || button.disabled || !toolbarEl.contains(button)) return;
+        switch (button.dataset.action) {
+          case 'cut': copySelection(true); break;
+          case 'copy': copySelection(false); break;
+          case 'paste': pasteFromClipboard(); break;
+          case 'clear': clearSelectionAction(); break;
+          case 'undo': undo(); break;
+          case 'redo': redo(); break;
+          case 'wrap': toggleWrap(); break;
+          case 'stats': showSelectionStats(); break;
+          default: break;
+        }
+        if (state.initialized) focusGrid();
+      }
+
+      function handleCellPointerDown(event) {
+        if (!state.initialized) return;
+        if (event.button !== undefined && event.button !== 0) return;
+        const target = event.target;
+        if (target && target.closest && target.closest('.cell-editor')) return;
+        const cellEl = target && target.closest ? target.closest('.cell') : null;
+        if (!cellEl || !cellsLayerEl.contains(cellEl)) return;
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        const r = Number(cellEl.dataset.r);
+        const c = Number(cellEl.dataset.c);
+        if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+
+        event.preventDefault();
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        const previous = state.selection;
+        let selection;
+        if (event.shiftKey && previous) {
+          selection = buildSelection('cells', previous.anchorR, previous.anchorC, r, c, sheet);
+        } else {
+          selection = buildSelection('cells', r, c, r, c, sheet);
+        }
+        if (!selection) return;
+        setSelection(selection);
+        focusGrid();
+        const dragAnchorR = selection.anchorR;
+        const dragAnchorC = selection.anchorC;
+        state.drag = {
+          pointerId: event.pointerId, anchorR: dragAnchorR, anchorC: dragAnchorC,
+          lastR: r, lastC: c
+        };
+        try { gridViewportEl.setPointerCapture(event.pointerId); } catch (err) { /* pointer capture is optional */ }
+      }
+
+      function updateDragSelection(event) {
+        const drag = state.drag;
+        if (!drag) return false;
+        if (drag.pointerId !== undefined && event.pointerId !== undefined
+          && event.pointerId !== drag.pointerId) return false;
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) {
+          state.drag = null;
+          return false;
+        }
+        const rect = gridViewportEl.getBoundingClientRect();
+        const rowH = rowHeight();
+        const x = event.clientX - rect.left + gridViewportEl.scrollLeft;
+        const y = event.clientY - rect.top + gridViewportEl.scrollTop;
+        const c = clamp(Math.floor(x / COL_W), 0, sheet.colCount - 1);
+        const r = clamp(Math.floor(y / rowH), 0, sheet.rowCount - 1);
+        if (r === drag.lastR && c === drag.lastC) return false;
+        drag.lastR = r;
+        drag.lastC = c;
+        state.selection = buildSelection('cells', drag.anchorR, drag.anchorC, r, c, sheet);
+        state.statsText = '';
+        requestRender();
+        return true;
+      }
+
+      function handleCellPointerMove(event) {
+        if (!state.drag) return;
+        if (event.cancelable) event.preventDefault();
+        updateDragSelection(event);
+      }
+
+      function handleCellPointerEnd(event) {
+        const drag = state.drag;
+        if (!drag) return;
+        if (drag.pointerId !== undefined && event.pointerId !== undefined
+          && event.pointerId !== drag.pointerId) return;
+        if (event.type === 'pointerup') updateDragSelection(event);
+        state.drag = null;
+        if (event.pointerId !== undefined) {
+          try { gridViewportEl.releasePointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+        }
+      }
+
+      function handleGridDoubleClick(event) {
+        if (!state.initialized || state.editing) return;
+        const target = event.target;
+        if (!target || !target.closest) return;
+        if (target.closest('.cell-editor')) return;
+        const sheet = currentSheet();
+        if (!hasCells(sheet)) return;
+        let r;
+        let c;
+        const cellEl = target.closest('.cell');
+        if (cellEl && cellsLayerEl.contains(cellEl)) {
+          r = Number(cellEl.dataset.r);
+          c = Number(cellEl.dataset.c);
+        } else if (target === gridViewportEl) {
+          // Pointer capture can retarget click/dblclick to the viewport; resolve by coordinates.
+          const rect = gridViewportEl.getBoundingClientRect();
+          const localX = event.clientX - rect.left;
+          const localY = event.clientY - rect.top;
+          if (localX < 0 || localY < 0
+            || localX >= gridViewportEl.clientWidth || localY >= gridViewportEl.clientHeight) return;
+          c = Math.floor((localX + gridViewportEl.scrollLeft) / COL_W);
+          r = Math.floor((localY + gridViewportEl.scrollTop) / rowHeight());
+          if (r < 0 || r >= sheet.rowCount || c < 0 || c >= sheet.colCount) return;
+        } else {
+          return;
+        }
+        if (!Number.isInteger(r) || !Number.isInteger(c)) return;
+        event.preventDefault();
+        state.selection = buildSelection('cells', r, c, r, c, sheet);
+        state.statsText = '';
+        startEdit();
+      }
+
+      function handleGridKeyDown(event) {
+        if (state.editing || !state.initialized) return;
+        if (event.defaultPrevented) return;
+        if (event.isComposing || event.keyCode === 229 || event.key === 'Process') return;
+        const key = event.key;
+        const ctrl = event.ctrlKey || event.metaKey;
+        const alt = event.altKey;
+
+        if (ctrl && !alt) {
+          const lower = key.toLowerCase();
+          if (lower === 's') {
+            event.preventDefault();
+            requestSave(!!event.shiftKey);
+            return;
+          }
+          if (lower === 'e') {
+            event.preventDefault();
+            requestHostAction(state.mode === 'xlsx' ? 'exitEdit' : 'toggleSource');
+            return;
+          }
+          if (lower === 'a') {
+            event.preventDefault();
+            selectAllSheet();
+            focusGrid();
+            return;
+          }
+          if (lower === 'c') {
+            event.preventDefault();
+            copySelection(false);
+            return;
+          }
+          if (lower === 'x') {
+            event.preventDefault();
+            copySelection(true);
+            return;
+          }
+          if (lower === 'v') {
+            event.preventDefault();
+            pasteFromClipboard();
+            return;
+          }
+          if (lower === 'z') {
+            event.preventDefault();
+            if (event.shiftKey) redo();
+            else undo();
+            return;
+          }
+          if (lower === 'y') {
+            event.preventDefault();
+            redo();
+            return;
+          }
+          return;
+        }
+        if (alt) return;
+
+        const sheet = currentSheet();
+        if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          const dr = key === 'ArrowDown' ? 1 : (key === 'ArrowUp' ? -1 : 0);
+          const dc = key === 'ArrowRight' ? 1 : (key === 'ArrowLeft' ? -1 : 0);
+          moveArrow(!!event.shiftKey, dr, dc);
+          focusGrid();
+          return;
+        }
+        if (key === 'Tab') {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          moveActiveAndCollapse(event.shiftKey ? 'left' : 'right');
+          focusGrid();
+          return;
+        }
+        if (key === 'Enter') {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          if (event.shiftKey) {
+            moveActiveAndCollapse('up');
+            focusGrid();
+          } else {
+            startEdit();
+          }
+          return;
+        }
+        if (key === 'F2') {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          startEdit();
+          return;
+        }
+        if (key === 'Delete' || key === 'Backspace') {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          clearSelectionAction();
+          focusGrid();
+          return;
+        }
+        if (key === 'Escape') return;
+        if (key.length === 1 && !ctrl && !alt) {
+          event.preventDefault();
+          if (!hasCells(sheet)) return;
+          startEdit({ replace: true, initialValue: key });
+        }
+      }
+
+      function handleColHeadClick(event) {
+        if (!state.initialized) return;
+        const target = event.target;
+        const head = target && target.closest ? target.closest('.col-head') : null;
+        if (!head || !colHeadLayerEl.contains(head)) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        selectColumn(Number(head.dataset.col), !!event.shiftKey);
+        focusGrid();
+      }
+
+      function handleRowHeadClick(event) {
+        if (!state.initialized) return;
+        const target = event.target;
+        const head = target && target.closest ? target.closest('.row-head') : null;
+        if (!head || !rowHeadLayerEl.contains(head)) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        selectRow(Number(head.dataset.row), !!event.shiftKey);
+        focusGrid();
+      }
+
+      function handleCornerClick() {
+        if (!state.initialized) return;
+        if (state.editing) commitEdit({ move: null, restoreFocus: false });
+        selectAllSheet();
+        focusGrid();
+      }
+
+      let resizeObserver = null;
+
+      function attachEvents() {
+        toolbarEl.addEventListener('click', handleToolbarClick);
+        gridViewportEl.addEventListener('pointerdown', handleCellPointerDown);
+        gridViewportEl.addEventListener('pointermove', handleCellPointerMove, { passive: false });
+        gridViewportEl.addEventListener('pointerup', handleCellPointerEnd);
+        gridViewportEl.addEventListener('pointercancel', handleCellPointerEnd);
+        gridViewportEl.addEventListener('lostpointercapture', handleCellPointerEnd);
+        gridViewportEl.addEventListener('dblclick', handleGridDoubleClick);
+        gridViewportEl.addEventListener('keydown', handleGridKeyDown);
+        gridViewportEl.addEventListener('scroll', () => {
+          colHeadLayerEl.style.transform = 'translate3d(' + (-gridViewportEl.scrollLeft) + 'px, 0, 0)';
+          rowHeadLayerEl.style.transform = 'translate3d(0, ' + (-gridViewportEl.scrollTop) + 'px, 0)';
+          requestRender();
+        }, { passive: true });
+        colHeadViewportEl.addEventListener('click', handleColHeadClick);
+        rowHeadViewportEl.addEventListener('click', handleRowHeadClick);
+        cornerButtonEl.addEventListener('click', handleCornerClick);
+        if (typeof ResizeObserver !== 'undefined') {
+          resizeObserver = new ResizeObserver(() => requestRender());
+          resizeObserver.observe(gridViewportEl);
+        } else {
+          window.addEventListener('resize', () => requestRender());
+        }
+      }
+
+      // ---------- Lightweight automation/debug entry point ----------
+
+      function installDebugApi() {
+        window.__asakoTableDebug = {
+          flush: () => { renderNow(); },
+          receive: message => { handleHostMessage(message); },
+          init: message => { handleInit(message); },
+          snapshot: () => {
+            const sheet = currentSheet();
+            return {
+              initialized: state.initialized,
+              mode: state.mode,
+              delimiter: state.delimiter,
+              finalNewline: state.finalNewline,
+              title: state.title,
+              currentSheet: state.currentSheet,
+              selection: cloneSelection(state.selection),
+              activeAddress: selectedAddress(),
+              editing: state.editing ? {
+                r: state.editing.r,
+                c: state.editing.c,
+                sheetIndex: state.editing.sheetIndex,
+                value: state.editing.el.value,
+                original: state.editing.original
+              } : null,
+              wrap: state.wrap,
+              dirty: state.dirty,
+              undoCount: state.undoStack.length,
+              redoCount: state.redoStack.length,
+              undoLabels: state.undoStack.map(transaction => transaction.label),
+              redoLabels: state.redoStack.map(transaction => transaction.label),
+              statsText: state.statsText,
+              notice: state.notice,
+              internalClipboard: state.internalClipboard,
+              pendingPasteIds: Array.from(state.pendingPastes.keys()),
+              sheets: state.sheets.map((item, index) => ({
+                index: index,
+                name: item.name,
+                rowCount: item.rowCount,
+                colCount: item.colCount,
+                cols: item.cols.slice(),
+                rowNumbers: item.rowNumbers.slice(),
+                rows: item.rows.map(row => row.slice())
+              })),
+              viewport: {
+                scrollLeft: gridViewportEl.scrollLeft,
+                scrollTop: gridViewportEl.scrollTop,
+                clientWidth: gridViewportEl.clientWidth,
+                clientHeight: gridViewportEl.clientHeight,
+                rowHeight: rowHeight(),
+                colWidth: COL_W,
+                contentWidth: sheet ? sheet.colCount * COL_W : 0,
+                contentHeight: sheet ? sheet.rowCount * rowHeight() : 0,
+                renderedCells: cellPool.size,
+                renderedColHeads: colHeadPool.size,
+                renderedRowHeads: rowHeadPool.size
+              }
+            };
+          },
+          getSerializedText: () => computeCurrentText(),
+          selectCell: (r, c, extend) => { selectCell(r, c, !!extend); renderNow(); },
+          selectRange: (r0, c0, r1, c1) => {
+            const sheet = currentSheet();
+            if (!hasCells(sheet)) return;
+            setSelection(buildSelection('cells', r0, c0, r1, c1, sheet));
+            renderNow();
+          },
+          selectRows: (r0, r1) => {
+            const sheet = currentSheet();
+            if (!hasCells(sheet)) return;
+            setSelection(buildSelection('rows', r0, 0, r1 === undefined ? r0 : r1, 0, sheet));
+            renderNow();
+          },
+          selectColumns: (c0, c1) => {
+            const sheet = currentSheet();
+            if (!hasCells(sheet)) return;
+            setSelection(buildSelection('cols', 0, c0, 0, c1 === undefined ? c0 : c1, sheet));
+            renderNow();
+          },
+          selectAll: () => { selectAllSheet(); renderNow(); },
+          startEdit: (...args) => {
+            if (args.length === 0 || args[0] === undefined) startEdit();
+            else startEdit({ replace: true, initialValue: String(args[0]) });
+            renderNow();
+          },
+          commitEdit: move => {
+            const transaction = commitEdit({ move: move || null, restoreFocus: true });
+            renderNow();
+            return !!transaction;
+          },
+          cancelEdit: () => { cancelEdit(); },
+          copy: () => { copySelection(false); renderNow(); },
+          cut: () => { copySelection(true); renderNow(); },
+          paste: () => { pasteFromClipboard(); },
+          clear: () => { clearSelectionAction(); },
+          undo: () => { undo(); },
+          redo: () => { redo(); },
+          toggleWrap: () => { toggleWrap(); },
+          stats: () => { showSelectionStats(); },
+          parseDelimited: (text, delimiter) => parseDelimitedEx(text, delimiter).rows,
+          serializeDelimited: (rows, delimiter, finalNewline) =>
+            serializeDelimitedRows(rows, delimiter, !!finalNewline),
+          parseClipboard: text => parseClipboardMatrix(text),
+          serializeTsv: matrix => serializeTSV(matrix),
+          parseNumericCell: value => parseNumericCell(value)
+        };
+      }
+
+      // ---------- Boot ----------
+
+      attachEvents();
+      if (hasHost) {
+        host.addEventListener('message', event => {
+          handleHostMessage(event ? event.data : null);
+        });
+      }
+      installDebugApi();
+      state.notice = '等待宿主载入文档';
+      renderNow();
+      postHost({ type: 'ready' });
+    })();
+  </script>
+</body>
+</html>

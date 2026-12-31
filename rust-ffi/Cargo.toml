@@ -1,0 +1,53 @@
+[package]
+name = "asakoview-ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+
+[lib]
+name = "asakoview_ffi"
+crate-type = ["cdylib"]
+
+[dependencies]
+asakoview-core = { path = "../Asako-View-1.13.3/crates/asakoview-core" }
+asakoview-text = { path = "../Asako-View-1.13.3/crates/asakoview-text" }
+asakoview-office = { path = "../Asako-View-1.13.3/crates/asakoview-office" }
+asakoview-image = { path = "../Asako-View-1.13.3/crates/asakoview-image" }
+anyhow = "1"
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png", "gif", "ico"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+encoding_rs = "0.8"
+
+# AppContainer-safe plugin runtime & GitHub market (no winjob/winreg/DPAPI)
+rhai = { version = "1.27", default-features = false, features = ["std", "sync", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+cookie_store = { version = "0.22", default-features = false, features = ["serde_json"] }
+base64 = "0.23"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+roxmltree = "0.21"
+url = "2"
+time = { version = "0.3", features = ["formatting"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

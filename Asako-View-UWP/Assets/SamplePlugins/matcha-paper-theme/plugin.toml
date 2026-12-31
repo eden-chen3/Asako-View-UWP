@@ -1,0 +1,6 @@
+id = "matcha-paper-theme"
+name = "抹茶宣纸 Matcha Paper"
+version = "1.0.0"
+author = "AsakoView"
+description = "米白纸面、苔绿边栏与深松墨色，为长时间阅读调配。"
+theme = "theme.toml"

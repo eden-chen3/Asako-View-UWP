@@ -1,0 +1,15 @@
+[package]
+name = "asakoview-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+lru.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+serde_json.workspace = true

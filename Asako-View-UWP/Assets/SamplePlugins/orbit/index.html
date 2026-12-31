@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Orbit · OBJ</title>
+<style>
+:root {
+  color-scheme: light;
+  --canvas:#ece9e2; --chrome:#f4f2ec; --surface:#faf9f5; --elevated:#fff;
+  --line:#e2ddd2; --ink:#1e1d1a; --muted:#6a655d; --accent:#2b627a; --soft:#e3eef3;
+  font: 14px/1.45 "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas:#131417; --chrome:#191b20; --surface:#1f2229; --elevated:#262a33;
+    --line:#2b2f3a; --ink:#ecebe6; --muted:#9298a6; --accent:#5b9ec2; --soft:#213340;
+  }
+}
+* { box-sizing: border-box }
+body { margin:0; color:var(--ink); background:var(--surface); height:100vh; display:flex; flex-direction:column; user-select:none }
+header, footer, nav, button, #stats { display:flex; align-items:center; flex:none }
+header { height:50px; padding:0 16px; gap:10px; border-bottom:1px solid var(--line) }
+.brand { color:var(--accent); width:25px; height:25px; stroke-width:1.5 }
+b { font-size:17px; font-weight:650; letter-spacing:-.025em }
+#filename { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; unicode-bidi:plaintext }
+svg { display:block; width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round }
+.sep { width:1px; height:18px; background:var(--line); margin:0 6px; flex:none }
+button, select { cursor:pointer; border:0; border-radius:7px; font:inherit; height:34px; background:transparent; color:inherit }
+button { gap:7px; padding:0 9px; justify-content:center }
+button:hover, select:hover { background:var(--chrome) }
+button:active { background:var(--line) }
+button[aria-pressed=true], #open { background:var(--soft); color:color-mix(in srgb,var(--accent),var(--ink) 18%); font-weight:600 }
+button[aria-pressed=true]:hover, #open:hover { background:color-mix(in srgb,var(--soft),var(--accent) 10%) }
+button:focus-visible, select:focus-visible, canvas:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+button:disabled, select:disabled { cursor:default; opacity:.45 }
+main {
+  position:relative; flex:1; min-height:0; overflow:hidden;
+  background: radial-gradient(circle, color-mix(in srgb,var(--muted) 17%,transparent) .9px,transparent 1px)
+    center / 22px 22px color-mix(in srgb,var(--canvas),var(--surface) 55%);
+}
+canvas { display:block; height:100%; width:100%; cursor:grab; touch-action:none }
+canvas:active { cursor:grabbing }
+select { position:absolute; top:16px; right:16px; background:var(--surface); border:1px solid var(--line); padding:0 8px; font-size:13px }
+#stats { position:absolute; top:18px; left:20px; gap:16px; pointer-events:none; color:var(--muted); font-size:13px }
+strong, output { font:500 14px/1.4 Consolas, monospace; font-variant-numeric:tabular-nums; color:var(--ink) }
+strong { margin-inline-start:6px }
+#axes { position:absolute; bottom:12px; left:12px; width:94px; height:94px; pointer-events:none }
+#axes text { stroke:none; font:600 12px/1 Consolas, monospace; text-anchor:middle; dominant-baseline:central }
+nav {
+  position:absolute; bottom:20px; left:50%; transform:translateX(-50%);
+  background:var(--elevated); padding:5px; gap:2px; border-radius:12px;
+  box-shadow:0 4px 16px #14171d1a, 0 1px 3px #14171d13; white-space:nowrap;
+}
+#zoom { width:54px; padding:0 }
+#status:not(:empty) {
+  position:absolute; inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  max-width:min(440px,94%); padding:14px 18px; border-radius:10px;
+  background:var(--elevated); border:1px solid var(--line); overflow-wrap:anywhere;
+}
+footer { border-top:1px solid var(--line); justify-content:center; color:var(--muted); height:32px; font-size:12px; gap:22px }
+footer span { display:flex; align-items:center; gap:6px }
+footer svg { width:15px; height:15px }
+@media (max-width:620px) {
+  header { padding:0 10px; gap:6px }
+  nav { bottom:12px }
+  #stats { flex-direction:column; align-items:start; gap:1px; left:12px; top:12px }
+  select { top:10px; right:10px }
+  #axes { width:72px; height:72px; bottom:64px; left:5px }
+  footer { gap:12px }
+  footer > span:nth-child(2), nav span { display:none }
+}
+@media (max-width:375px) {
+  header b, header .sep, #open span { display:none }
+  nav button { padding:0 7px }
+  nav .sep { margin:0 2px }
+}
+@media (max-height:370px) { footer, #axes { display:none } nav { bottom:8px } }
+</style>
+</head>
+<body>
+<header>
+  <svg class="brand" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><ellipse cx="12" cy="12" rx="12" ry="4.5" transform="rotate(-35 12 12)"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
+  <b>Orbit</b><i class="sep"></i><div id="filename"></div>
+  <input type="file" id="picker" accept=".obj" hidden>
+  <button id="open" data-tip="open">
+    <svg viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h6l3 3h6a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 8Z"/></svg>
+    <span data-i18n="open"></span>
+  </button>
+</header>
+<main>
+  <canvas tabindex="0" data-tip="rotate"></canvas>
+  <div id="stats">
+    <div><span data-i18n="vertices"></span><strong id="vertices">0</strong></div>
+    <div><span data-i18n="faces"></span><strong id="faces">0</strong></div>
+  </div>
+  <select id="angle" data-tip="view">
+    <option data-i18n="free" value="free" disabled></option>
+    <option data-i18n="iso" value="iso"></option>
+    <option data-i18n="front" value="front"></option>
+    <option data-i18n="top" value="top"></option>
+    <option data-i18n="right" value="right"></option>
+  </select>
+  <svg id="axes" viewBox="-48 -48 96 96" aria-hidden="true">
+    <g stroke="#ca5b51"><line/><text fill="#ca5b51">X</text></g>
+    <g stroke="#339372"><line/><text fill="#339372">Y</text></g>
+    <g stroke="#4984c3"><line/><text fill="#4984c3">Z</text></g>
+  </svg>
+  <nav>
+    <button id="minus" data-tip="minus"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="zoom" data-tip="fit"><output>100%</output></button>
+    <button id="plus" data-tip="plus"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+    <i class="sep"></i>
+    <button id="reset" data-tip="reset"><svg viewBox="0 0 24 24"><path d="M4 9a8 8 0 1 1 0 6M4 4v5h5"/></svg><span data-i18n="reset"></span></button>
+    <button id="wire" data-tip="wire" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12L3 7m9 5 9-5"/><path stroke-dasharray="2 3" d="M12 2v10l-9 5m9-5 9 5"/></svg><span data-i18n="wire"></span></button>
+  </nav>
+  <div role="status" id="status"></div>
+</main>
+<footer>
+  <span><svg viewBox="0 0 24 24"><path d="M12 2c-5 0-7 4-7 8v4a7 7 0 0 0 14 0v-4c0-4-2-8-7-8ZM12 2v8H5"/><path d="M6 9Q6 4 11 3v6Z" fill="currentColor"/></svg><span data-i18n="rotate"></span></span>
+  <span><svg viewBox="0 0 24 24"><path d="M12 3v18m-9-9h18M8 7l4-4 4 4M8 17l4 4 4-4M7 8l-4 4 4 4m10-8 4 4-4 4"/></svg><span data-i18n="pan"></span></span>
+  <span><svg viewBox="0 0 24 24"><rect x="5" y="2" rx="7" width="14" height="20"/><path d="M12 6v5" stroke-width="3"/></svg><span data-i18n="scale"></span></span>
+</footer>
+<script>
+"use strict";
+const $ = selector => document.querySelector(selector);
+const canvas = $("canvas"), host = window.chrome?.webview;
+const words = {
+  sample: ["三叶结 · 示例", "三葉結 · 範例", "Trefoil knot · Sample", "三葉結び目 · サンプル"],
+  open: ["打开 OBJ", "開啟 OBJ", "Open OBJ", "OBJ を開く"],
+  vertices: ["顶点", "頂點", "Vertices", "頂点"],
+  faces: ["面", "面", "Faces", "面"],
+  view: ["视角", "視角", "View", "視点"],
+  free: ["自由视角", "自由視角", "Free view", "自由視点"],
+  iso: ["等轴测", "等軸測", "Isometric", "等角投影"],
+  front: ["正视", "正視", "Front", "正面"],
+  right: ["右视", "右視", "Right", "右側面"],
+  top: ["俯视", "俯視", "Top", "上面"],
+  reset: ["重置", "重設", "Reset", "リセット"],
+  wire: ["线框", "線框", "Wireframe", "ワイヤー"],
+  fit: ["适应窗口", "符合視窗", "Fit to window", "全体表示"],
+  minus: ["缩小", "縮小", "Zoom out", "縮小"],
+  plus: ["放大", "放大", "Zoom in", "拡大"],
+  rotate: ["拖动旋转", "拖曳旋轉", "Drag to rotate", "ドラッグで回転"],
+  pan: ["Shift + 拖动平移", "Shift + 拖曳平移", "Shift + drag to pan", "Shift + ドラッグで移動"],
+  scale: ["滚轮缩放", "滾輪縮放", "Scroll to zoom", "ホイールで拡大・縮小"],
+  reading: ["正在读取", "正在讀取", "Loading", "読み込み中"],
+  invalid: ["OBJ 网格无效，无法显示。", "OBJ 網格無效，無法顯示。", "Invalid OBJ mesh.", "OBJ メッシュが無効です。"],
+  large: ["超出限制：最多 32 MiB、30 万顶点、40 万三角形。", "超出限制：最多 32 MiB、30 萬頂點、40 萬三角形。", "Limit: 32 MiB, 300,000 vertices and 400,000 triangles.", "上限は 32 MiB、30 万頂点、40 万三角形です。"],
+  failed: ["无法读取模型。请重新打开。", "無法讀取模型。請重新開啟。", "Could not read the model. Open it again.", "ファイルを読み込めません。開き直してください。"],
+  gpu: ["需要启用 WebGL 2 才能显示模型。", "需要啟用 WebGL 2 才能顯示模型。", "Enable WebGL 2 to display models.", "表示には WebGL 2 が必要です。"],
+};
+let language = 0, mesh = null, filename = "", message = "", detail = "";
+const t = key => words[key][language];
+function status(key = "", note = "") {
+  message = key;
+  detail = note;
+  $("#status").textContent = key ? t(key) + (note ? " " + note : "") : "";
+}
+function labels() {
+  $("#filename").title = $("#filename").textContent = filename || t("sample");
+  $("#vertices").textContent = (mesh?.positions.length / 3 || 0).toLocaleString();
+  $("#faces").textContent = (mesh?.faces || 0).toLocaleString();
+  document.querySelectorAll("nav button, select").forEach(el => el.disabled = !mesh);
+}
+function context({colors, language: code = navigator.language}) {
+  const root = document.documentElement;
+  language = code.startsWith("zh") ? (/TW|HK|Hant/.test(code) ? 1 : 0) : code.startsWith("ja") ? 3 : 2;
+  root.lang = code;
+  if (colors) for (const name of ["canvas","chrome","surface","elevated","line","ink","muted","accent","soft"]) {
+    if (/^#[a-f0-9]{6}$/i.test(colors[name])) root.style.setProperty("--" + name, colors[name]);
+  }
+  if (colors) root.style.colorScheme = darkCanvas() ? "dark" : "light";
+  document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll("[data-tip]").forEach(el => {
+    const label = t(el.dataset.tip);
+    el.setAttribute("aria-label", label);
+    if (el !== canvas) el.title = label;
+  });
+  labels();
+  status(message, detail);
+  redraw();
+}
+function darkCanvas() {
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim();
+  const [r,g,b] = color.slice(1).match(/../g).map(s => parseInt(s,16));
+  return .21*r+.72*g+.07*b < 128;
+}
+
+// 按几何量分配内存，既不信任文件大小，也不按外部索引扩容。
+// 只保留位置、三角面、原始轮廓边。材质库、纹理引用和脚本不读取、不执行。
+const CHUNK = 512 * 1024, MAX_SIZE = 32 * 1024 * 1024;
+const MAX_VERTICES = 300000, MAX_TRIANGLES = 400000;
+function check(ok, code = "invalid") {
+  if (!ok) throw new Error(code);
+}
+class Geometry {
+  positions = [];
+  triangles = [];
+  edges = [];
+  faces = 0;
+
+  vertex(x, y, z) {
+    check(this.positions.length < MAX_VERTICES * 3, "large");
+    check(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+    this.positions.push(x, y, z);
+  }
+  face(ids) {
+    if (ids.length > 3 && ids[0] === ids.at(-1)) ids.pop();
+    check(ids.length >= 3 && ids.length <= 256);
+    check(this.triangles.length / 3 + ids.length - 2 <= MAX_TRIANGLES, "large");
+    this.faces++;
+    for (let i = 0; i < ids.length; i++) this.edges.push(ids[i], ids[(i+1) % ids.length]);
+    // 三角面和凸多边形直接扇形剖分；线框始终只画原始面边界。
+    if (ids.length > 3 && this.splitConcave(ids)) return;
+    for (let i = 2; i < ids.length; i++) this.triangles.push(ids[0], ids[i-1], ids[i]);
+  }
+  // 在法向量绝对值最大的投影面做耳切，避免把凹多边形的缺口错误填实。
+  // 只在遇到凹面时扫描其余点；总检查量也设上限，防止畸形输入拖住页面线程。
+  testsLeft = 16000000;
+  splitConcave(ids) {
+    const p = this.positions, n = ids.length, normal = [0,0,0];
+    for (let i = 0; i < n; i++) {
+      const a = ids[i]*3, b = ids[(i+1)%n]*3;
+      for (let d = 0; d < 3; d++) {
+        const u = (d+1)%3, v = (d+2)%3;
+        normal[d] += (p[a+u]-p[b+u]) * (p[a+v]+p[b+v]);
+      }
+    }
+    const abs = normal.map(Math.abs), d = abs.indexOf(Math.max(...abs));
+    const u = (d+1)%3, v = (d+2)%3, sign = Math.sign(normal[d]);
+    const area = (a,b,c) => sign * (
+      (p[3*b+u]-p[3*a+u])*(p[3*c+v]-p[3*a+v]) -
+      (p[3*b+v]-p[3*a+v])*(p[3*c+u]-p[3*a+u]));
+    if (!ids.some((a,i) => area(a,ids[(i+1)%n],ids[(i+2)%n]) < 0)) return false;
+    let cursor = 0, misses = 0;
+    while (ids.length > 3) {
+      const count = ids.length;
+      const a = ids[(cursor+count-1)%count], b = ids[cursor], c = ids[(cursor+1)%count];
+      this.testsLeft -= count;
+      check(this.testsLeft >= 0 && misses < count);
+      if (area(a,b,c) > 0 && !ids.some(k => k!==a && k!==b && k!==c &&
+          area(a,b,k)>=0 && area(b,c,k)>=0 && area(c,a,k)>=0)) {
+        this.triangles.push(a,b,c);
+        ids.splice(cursor,1);
+        misses = 0;
+      } else {
+        cursor++;
+        misses++;
+      }
+      cursor %= ids.length;
+    }
+    this.triangles.push(...ids);
+    return true;
+  }
+  finish() {
+    check(this.faces > 0);
+    // 先用双精度去掉大坐标偏移，最后才降为 GPU 浮点数。
+    const p = this.positions, lo = [Infinity,Infinity,Infinity], hi = lo.map(x => -x);
+    for (let i = 0; i < p.length; i++) {
+      lo[i%3] = Math.min(lo[i%3], p[i]);
+      hi[i%3] = Math.max(hi[i%3], p[i]);
+    }
+    const center = lo.map((v,i) => (v+hi[i]) / 2);
+    let radius = 0;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i] -= center[0], y = p[i+1] -= center[1], z = p[i+2] -= center[2];
+      radius = Math.max(radius, Math.hypot(x,y,z));
+    }
+    check(radius > 0 && Number.isFinite(radius));
+    for (let i = 0; i < p.length; i++) p[i] /= radius;
+    return {
+      positions: new Float32Array(p), triangles: new Uint32Array(this.triangles),
+      edges: new Uint32Array(this.edges), faces: this.faces,
+    };
+  }
+}
+
+// 支持跨块 UTF-8、CRLF、相对索引和 v/vt/vn、v//vn；逐行检查越界。
+// OBJ 的附加字段（材质、法线、颜色）不改变几何的读取，不加载任何关联文件。
+class ObjReader extends Geometry {
+  decoder = new TextDecoder();
+  tail = "";
+  line = 0;
+  append(bytes, final) {
+    const data = this.tail + this.decoder.decode(bytes, {stream: !final});
+    let start = 0;
+    for (const match of data.matchAll(/\r?\n|\r/g)) {
+      this.parse(data.slice(start, match.index));
+      start = match.index + match[0].length;
+    }
+    this.tail = data.slice(start);
+    check(this.tail.length <= 65536);
+    if (final) this.parse(this.tail);
+  }
+  parse(raw) {
+    this.line++;
+    check(raw.length <= 65536 && !raw.includes("\0"));
+    const line = raw.split("#",1)[0].trim();
+    if (!/^[vf]\s/.test(line)) return;
+    const fields = line.split(/\s+/);
+    if (fields[0] === "v") {
+      const coord = str => {
+        check(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(str));
+        return Number(str);
+      };
+      this.vertex(coord(fields[1]), coord(fields[2]), coord(fields[3]));
+    } else {
+      check(fields.length >= 4 && fields.length <= 257);
+      const count = this.positions.length / 3;
+      const ids = fields.slice(1).map(token => {
+        check(/^[+-]?\d+(?:\/(?:[+-]?\d+)?(?:\/[+-]?\d+)?)?$/.test(token));
+        const n = parseInt(token,10), i = n > 0 ? n - 1 : count + n;
+        check(i >= 0 && i < count);
+        return i;
+      });
+      this.face(ids);
+    }
+  }
+}
+
+// 示例是绕三叶结中心线扫掠的管面。所有面都走与真实模型相同的绘制路径。
+function trefoil() {
+  const model = new Geometry(), rings = 144, sides = 16;
+  const {sin, cos, PI, hypot} = Math;
+  for (let i = 0; i < rings; i++) {
+    const a = 2*PI*i/rings;
+    const x = sin(a)+2*sin(2*a), y = cos(a)-2*cos(2*a), z = -sin(3*a);
+    const dx = cos(a)+4*cos(2*a), dy = -sin(a)+4*sin(2*a), dz = -3*cos(3*a);
+    const h = hypot(dx,dy), n = hypot(dx,dy,dz);
+    for (let j = 0; j < sides; j++) {
+      const b = 2*PI*j/sides, u = .58*cos(b), v = .58*sin(b);
+      model.vertex(x-(dy*u+dx*dz*v/n)/h, y+(dx*u-dy*dz*v/n)/h, z+h*v/n);
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < sides; j++) {
+      const k = (i+1)%rings, l = (j+1)%sides;
+      model.face([i*sides+j, k*sides+j, k*sides+l, i*sides+l]);
+    }
+  }
+  return model.finish();
+}
+
+// 仅一个在途请求。字节偏移不按字符数累加；大小变化、空块、迟到的回复都不能拼进模型。
+let pending, serial = 0;
+function chunk(offset) {
+  return new Promise((resolve,reject) => {
+    const id = String(++serial);
+    const timeout = setTimeout(() => {
+      pending = null;
+      reject(new Error("failed"));
+    }, 15000);
+    pending = {id, resolve, reject, timeout};
+    host.postMessage({type:"read", id, offset, length:CHUNK});
+  });
+}
+function reply(m) {
+  if (!pending || m.id !== pending.id) return;
+  clearTimeout(pending.timeout);
+  if (m.error) pending.reject(new Error("failed"));
+  else pending.resolve(m.data);
+  pending = null;
+}
+async function load(file) {
+  filename = file.name;
+  $("#open").disabled = true;
+  setMesh(null);
+  const reader = new ObjReader();
+  try {
+    let offset = 0, size = file.size;
+    if (!host) check(size <= MAX_SIZE, "large");
+    do {
+      status("reading", size ? Math.floor(offset/size*100)+"%" : "");
+      let bytes;
+      if (host) {
+        const data = await chunk(offset);
+        check(Number.isSafeInteger(data?.size) && data.size >= 0, "failed");
+        check(data.size <= MAX_SIZE, "large");
+        check((size == null || size === data.size) && (data.offset == null || data.offset === offset), "failed");
+        size = data.size;
+        check(typeof data.base64 === "string" && data.base64.length <= 4*Math.ceil(CHUNK/3), "failed");
+        const binary = atob(data.base64);
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      } else {
+        bytes = new Uint8Array(await file.slice(offset,offset+CHUNK).arrayBuffer());
+      }
+      check(bytes.length === Math.min(size-offset,CHUNK), "failed");
+      offset += bytes.length;
+      reader.append(bytes, offset === size);
+    } while (offset < size);
+    setMesh(reader.finish());
+  } catch (err) {
+    const key = ["large","invalid"].includes(err.message) ? err.message : "failed";
+    status(key, key === "invalid" ? "L" + reader.line : "");
+  } finally {
+    $("#open").disabled = false;
+  }
+}
+
+// 一个顶点缓冲，两组索引。视角变化只更新矩阵；无动画时不持续重绘。
+// 正交投影配合深度测试。线框先写入偏移后的表面深度，隐藏背面的边线。
+const gl = canvas.getContext("webgl2", {alpha:true, antialias:true, powerPreference:"low-power"});
+let gpu;
+function setup() {
+  if (!gl) return;
+  const program = gl.createProgram();
+  function shader(type, code) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, "#version 300 es\n" + code);
+    gl.compileShader(s);
+    check(gl.getShaderParameter(s, gl.COMPILE_STATUS), "gpu");
+    gl.attachShader(program,s);
+    gl.deleteShader(s);
+  }
+  shader(gl.VERTEX_SHADER,`
+    layout(location=0) in vec3 point;
+    uniform mat3 rotation;
+    uniform vec4 placement;
+    out vec3 view;
+    void main(){
+      view = rotation * point;
+      gl_Position = vec4(view.xy * placement.xy + placement.zw, -view.z * .85, 1.);
+    }`);
+  shader(gl.FRAGMENT_SHADER,`
+    precision highp float;
+    in vec3 view;
+    uniform int mode;
+    out vec4 color;
+    void main(){
+      if(mode != 0){
+        color = mode == 1 ? vec4(.06,.29,.40,1.) : vec4(.44,.86,.97,1.);
+        return;
+      }
+      vec3 n = normalize(cross(dFdx(view),dFdy(view)));
+      vec3 l = normalize(vec3(-.55,.78,.42));
+      vec3 h = normalize(l + vec3(0.,0.,1.));
+      float facing = max(0.,dot(n,l));
+      float rim = pow(1.-max(0.,n.z),3.);
+      vec3 body = mix(vec3(.045,.14,.24), vec3(.13,.69,.76), facing);
+      body += vec3(.15,.30,.42)*max(0.,dot(n,normalize(vec3(.8,-.45,.06))));
+      body += vec3(.57,.76,.74)*pow(max(0.,dot(n,h)),24.);
+      color = vec4(body*(.84+.16*view.z)+vec3(.17,.27,.27)*rim,1.);
+    }`);
+  gl.linkProgram(program);
+  check(gl.getProgramParameter(program,gl.LINK_STATUS), "gpu");
+  gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  const uniforms = name => gl.getUniformLocation(program,name);
+  gpu = {
+    rotation: uniforms("rotation"), placement: uniforms("placement"), mode: uniforms("mode"),
+    positions: gl.createBuffer(), triangles: gl.createBuffer(), edges: gl.createBuffer(),
+  };
+}
+function upload() {
+  gl.bindBuffer(gl.ARRAY_BUFFER,gpu.positions);
+  gl.bufferData(gl.ARRAY_BUFFER,mesh?.positions || 0,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+  for (const key of ["triangles","edges"]) {
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gpu[key]);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh?.[key] || 0,gl.STATIC_DRAW);
+  }
+}
+const angle = $("#angle"), wire = $("#wire");
+const preset = {iso:[-Math.PI/4,Math.atan(Math.SQRT1_2)], front:[0,0], right:[-Math.PI/2,0], top:[0,Math.PI/2]};
+let yaw = 0, pitch = 0, zoom = 1, panX = 0, panY = 0, frame = 0;
+function redraw() {
+  if (!frame) frame = requestAnimationFrame(draw);
+}
+function draw() {
+  frame = 0;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h || !gpu || gl.isContextLost()) return;
+  // 大屏和高 DPI 上控制后台缓冲的面积，避免高分辨率多标签占满显存。
+  const ratio = Math.min(devicePixelRatio,2,Math.sqrt(4e6/(w*h)));
+  const width = Math.round(w*ratio), height = Math.round(h*ratio);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  gl.viewport(0,0,width,height);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!mesh) return;
+  const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(pitch), d = Math.sin(pitch);
+  const rot = [a,b*d,-b*c, 0,c,d, b,-a*d,a*c];
+  const scale = .90*Math.min(w-24,Math.max(h*.55,h-116))*zoom;
+  gl.uniformMatrix3fv(gpu.rotation,false,rot);
+  gl.uniform4f(gpu.placement,scale/w,scale/h,2*panX/w,(32-2*panY)/h);
+  gl.uniform1i(gpu.mode,0);
+  const edges = wire.ariaPressed === "true";
+  if (edges) {
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1,1);
+    gl.colorMask(false,false,false,false);
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gpu.triangles);
+  gl.drawElements(gl.TRIANGLES,mesh.triangles.length,gl.UNSIGNED_INT,0);
+  if (edges) {
+    gl.colorMask(true,true,true,true);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.uniform1i(gpu.mode,darkCanvas() ? 2 : 1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gpu.edges);
+    gl.drawElements(gl.LINES,mesh.edges.length,gl.UNSIGNED_INT,0);
+  }
+  document.querySelectorAll("#axes g").forEach((g,i) => {
+    const x = rot[i*3], y = -rot[i*3+1];
+    const line = g.firstElementChild, label = g.lastElementChild;
+    line.setAttribute("x2",x*31);
+    line.setAttribute("y2",y*31);
+    label.setAttribute("x",x*40);
+    label.setAttribute("y",y*40);
+    g.style.opacity = Math.hypot(x,y) < .15 ? 0 : 1;
+  });
+}
+function setMesh(next) {
+  mesh = next;
+  labels();
+  if (!gpu || gl.isContextLost()) return status("gpu");
+  status();
+  upload();
+  wire.ariaPressed = "false";
+  reset();
+}
+function rotate(dx,dy) {
+  yaw += dx;
+  pitch += dy;
+  angle.value = "free";
+  redraw();
+}
+function magnify(value,x=0,y=0) {
+  const z = Math.min(12,Math.max(.1,value));
+  panX = x + (panX-x)*z/zoom;
+  panY = y + (panY-y)*z/zoom;
+  zoom = z;
+  $("output").textContent = Math.round(zoom*100)+"%";
+  $("#plus").disabled = !mesh || z >= 12;
+  $("#minus").disabled = !mesh || z <= .1;
+  redraw();
+}
+function fit() {
+  panX = panY = 0;
+  magnify(1);
+}
+function reset() {
+  angle.value = filename ? "iso" : "free";
+  [yaw,pitch] = preset[angle.value] || [-.22,.26];
+  fit();
+}
+let drag;
+canvas.onpointerdown = e => {
+  if (!mesh || drag || !e.isPrimary) return;
+  canvas.setPointerCapture(e.pointerId);
+  drag = {id:e.pointerId, x:e.clientX, y:e.clientY, pan:e.shiftKey || e.button !== 0};
+};
+canvas.onpointermove = e => {
+  if (drag?.id !== e.pointerId) return;
+  const dx = e.clientX-drag.x, dy = e.clientY-drag.y;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (drag.pan) { panX += dx; panY += dy; redraw(); }
+  else rotate(dx*.009,dy*.009);
+};
+canvas.onlostpointercapture = () => drag = null;
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.ondblclick = reset;
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1);
+  if (mesh) magnify(zoom*Math.exp(-delta*.0014),e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2+16);
+}, {passive:false});
+angle.onchange = () => {
+  [yaw,pitch] = preset[angle.value];
+  fit();
+};
+$("#minus").onclick = () => magnify(zoom/1.2);
+$("#plus").onclick = () => magnify(zoom*1.2);
+$("#zoom").onclick = fit;
+$("#reset").onclick = reset;
+wire.onclick = () => {
+  wire.ariaPressed = String(wire.ariaPressed !== "true");
+  redraw();
+};
+window.addEventListener("keydown", e => {
+  if (!mesh || e.altKey || e.metaKey || e.ctrlKey || e.target === angle) return;
+  const turn = .12;
+  switch(e.key.toLowerCase()) {
+    case "arrowup": rotate(0,-turn); break;
+    case "arrowdown": rotate(0,turn); break;
+    case "arrowleft": rotate(-turn,0); break;
+    case "arrowright": rotate(turn,0); break;
+    case "=": case "+": $("#plus").click(); break;
+    case "-": $("#minus").click(); break;
+    case "w": wire.click(); break;
+    case "r": reset(); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+new ResizeObserver(redraw).observe(canvas);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",redraw);
+canvas.addEventListener("webglcontextlost", e => {
+  e.preventDefault();
+  status("gpu");
+});
+canvas.addEventListener("webglcontextrestored", () => {
+  setup();
+  if (mesh) { upload(); status(); redraw(); }
+});
+
+// 在浏览器内只认用户主动选择的文件。宿主内的文件由 init 唯一指定，
+// context 只同步语言、配色，不重读文件，也不重置镜头。
+$("#open").onclick = () => host ? host.postMessage({type:"open"}) : $("#picker").click();
+$("#picker").onchange = e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) load(file);
+};
+context({});
+try { setup(); } catch { status("gpu"); }
+if (host) {
+  host.addEventListener("message", ({data:m}) => {
+    if (m.type === "reply") reply(m);
+    else if (m.type === "context") context(m);
+    else if (m.type === "init") {
+      context(m);
+      if (m.file) load(m.file);
+      else setMesh(trefoil());
+    }
+  });
+} else setMesh(trefoil());
+</script>
+</body>
+</html>

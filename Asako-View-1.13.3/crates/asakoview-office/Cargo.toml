@@ -1,0 +1,19 @@
+[package]
+name = "asakoview-office"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+roxmltree = "0.21"
+similar = { version = "2.7", default-features = false }
+cfb = "0.17"
+image = { workspace = true, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+subsetter = { version = "0.2.6", default-features = false }
+ttf-parser = "0.25"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde.workspace = true
+percent-encoding = "2"
