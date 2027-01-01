@@ -317,6 +317,17 @@ namespace winrt::Asako_View_UWP::implementation
         s->imgBoundaryHintText = nullptr;
         s->imgBoundaryHintToken++;
         s->imgInspectHasReturn = false;
+        s->topBarFoldButton = nullptr;
+        s->topPagePrevButton = nullptr;
+        s->topPageButton = nullptr;
+        s->topPageText = nullptr;
+        s->topPageInput = nullptr;
+        s->topPageNextButton = nullptr;
+        if (!s->imgFilmstripInitialized)
+        {
+            s->imgFilmstripVisible = asako::AppPreferences::ImageFilmstripOpen();
+            s->imgFilmstripInitialized = true;
+        }
         s->immersiveTopBars.clear();
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
@@ -579,7 +590,8 @@ namespace winrt::Asako_View_UWP::implementation
         {
             auto s = ws.lock();
             if (!s) return;
-            s->imgFilmstripVisible = !s->imgFilmstripVisible;
+        s->imgFilmstripVisible = !s->imgFilmstripVisible;
+        asako::AppPreferences::SaveImageFilmstripOpen(s->imgFilmstripVisible);
             if (s->imgFilmstripPanel)
             {
                 s->imgFilmstripPanel.Visibility(s->imgFilmstripVisible ? Visibility::Visible : Visibility::Collapsed);
@@ -720,6 +732,7 @@ namespace winrt::Asako_View_UWP::implementation
 
         bar.Children().Append(prevBtn);
         bar.Children().Append(nextBtn);
+        bar.Children().Append(BuildTopPageCounter(s));
         bar.Children().Append(zoomOutBtn);
         bar.Children().Append(zoomTb);
         bar.Children().Append(zoomInBtn);
@@ -763,7 +776,9 @@ namespace winrt::Asako_View_UWP::implementation
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         ScrollViewer toolbarScroll;
         toolbarScroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
@@ -1782,10 +1797,11 @@ namespace winrt::Asako_View_UWP::implementation
                 else ShowToast(delta < 0 ? L"已经是第一页了" : L"已经是最后一页了");
                 return;
             }
-            HideImageBoundaryHint(s);
-            s->imgGalleryIndex = next;
-            LoadGalleryPageAsync(s);
-            return;
+        HideImageBoundaryHint(s);
+        s->imgGalleryIndex = next;
+        UpdateTopPageCounter(s);
+        LoadGalleryPageAsync(s);
+        return;
         }
         if (s->imgFolderFiles.size() <= 1)
         {
@@ -1799,6 +1815,16 @@ namespace winrt::Asako_View_UWP::implementation
     void MainPage::NavigateImageToIndex(std::shared_ptr<TabSession> const& s, int index)
     {
         if (!s || s->imgEditing) return;
+        if (s->imgIsGallery)
+        {
+            const int n = static_cast<int>(s->imgGalleryPages.size());
+            if (index < 0 || index >= n || index == s->imgGalleryIndex) return;
+            HideImageBoundaryHint(s);
+            s->imgGalleryIndex = index;
+            UpdateTopPageCounter(s);
+            LoadGalleryPageAsync(s);
+            return;
+        }
         const int n = static_cast<int>(s->imgFolderFiles.size());
         if (index < 0 || index >= n) return;
         const int from = s->imgFolderIndex;
@@ -1809,6 +1835,7 @@ namespace winrt::Asako_View_UWP::implementation
         s->file = next;
         s->title = next.Name().c_str();
         s->path = next.Path().c_str();
+        UpdateTopPageCounter(s);
         InitializeImageZoomForSession(s);
         UpdateTabHeader(s);
         UpdateImageFilmstripHighlight(s);
@@ -2313,8 +2340,9 @@ namespace winrt::Asako_View_UWP::implementation
                     break;
                 }
             }
-            s->imgFolderFiles = std::move(imgs);
-            s->imgFolderIndex = found;
+        s->imgFolderFiles = std::move(imgs);
+        s->imgFolderIndex = found;
+        UpdateTopPageCounter(s);
             if (s->imgInfoText && s->imgFolderFiles.size() > 1 && s->imgFolderIndex >= 0)
             {
                 wchar_t buf[256]{};

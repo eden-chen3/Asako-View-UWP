@@ -333,6 +333,12 @@ pub struct PicturePrefs {
     pub ground: PictureGround,
     pub confined: bool,
     pub classic_bar: bool,
+    /// 新看图会话和编辑器的初值；临时遮挡、手势唤起均不改变它们。
+    pub classic_bar_folded: bool,
+    pub filmstrip_open: bool,
+    pub layers_open: bool,
+    pub editor_sidebar_folded: bool,
+    pub batch_sidebar_folded: bool,
     pub window_grip: WindowGrip,
     pub keep_rotation_zoom: bool,
     pub keep_file_zoom: bool,
@@ -369,6 +375,11 @@ impl Default for PicturePrefs {
             ground: PictureGround::default(),
             confined: false,
             classic_bar: true,
+            classic_bar_folded: false,
+            filmstrip_open: false,
+            layers_open: false,
+            editor_sidebar_folded: false,
+            batch_sidebar_folded: false,
             window_grip: WindowGrip::default(),
             keep_rotation_zoom: true,
             keep_file_zoom: false,
@@ -553,6 +564,17 @@ pub struct AppConfig {
     pub extension_overrides: std::collections::BTreeMap<String, String>,
 }
 
+/// 只保存用户主动选择的面板，不依赖 UI 中按钮的排列或某个文件的可用项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarPanel {
+    #[default]
+    Outline,
+    Thumbnails,
+    Annotations,
+    Files,
+}
+
 /// 文件树的逻辑像素标尺。磁盘和拖动共用；窄窗临时压缩由视图处理，不回写。
 pub const TREE_WIDTH_DEFAULT: u16 = 268;
 pub const TREE_WIDTH_MIN: u16 = 200;
@@ -608,12 +630,25 @@ pub struct WindowPrefs {
     /// 仅控制翻页唤醒，不改变常显/隐藏策略与手动呼出。
     #[serde(default)]
     pub show_hud_on_page_change: bool,
-    /// 仅普通窗共用锁定策略。两种电子书引擎共用一把锁，手动收起只在标签内记忆。
+    /// 仅普通窗共用锁定策略。两种电子书引擎共用一把锁，手动收起与锁定互相独立。
     #[serde(default)]
     pub pdf_hud_pinned: bool,
     #[serde(default)]
     pub ebook_hud_pinned: bool,
-    /// 页数槽是工具栏固定尾键，不属于工作台命令树。
+    /// 两个开关只管收起按钮，不改变栏的显示策略、展开入口和手动记忆。
+    #[serde(default = "yes")]
+    pub show_toolbar_collapse_button: bool,
+    #[serde(default = "yes")]
+    pub show_hud_collapse_button: bool,
+    /// 仅用作新窗口/新标签的初值，已打开的分栏各自维护实时状态。
+    pub markdown_format_folded: bool,
+    pub toolbar_folded: bool,
+    pub pdf_hud_folded: bool,
+    pub ebook_hud_folded: bool,
+    pub sidebar_open: bool,
+    pub sidebar_panel: SidebarPanel,
+    pub presentation_notes_open: bool,
+    /// 页码组固定跟在左工具组后，不属于工作台命令树。
     #[serde(default = "yes")]
     pub show_toolbar_page_counter: bool,
     #[serde(default)]
@@ -748,6 +783,15 @@ impl Default for WindowPrefs {
             show_hud_on_page_change: false,
             pdf_hud_pinned: false,
             ebook_hud_pinned: false,
+            show_toolbar_collapse_button: true,
+            show_hud_collapse_button: true,
+            markdown_format_folded: false,
+            toolbar_folded: false,
+            pdf_hud_folded: false,
+            ebook_hud_folded: false,
+            sidebar_open: false,
+            sidebar_panel: Default::default(),
+            presentation_notes_open: false,
             show_toolbar_page_counter: true,
             page_layout: Default::default(),
             double_cover_page: true,

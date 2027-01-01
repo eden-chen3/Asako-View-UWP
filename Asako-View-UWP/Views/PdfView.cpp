@@ -21,47 +21,6 @@ namespace winrt::Asako_View_UWP::implementation
             bool valid = false;
         };
 
-        PdfDisplayRect PdfCharToDisplayRect(
-            asako::PdfTextChar const& ch,
-            float pageW,
-            float pageH,
-            int rotQuarter,
-            double dispW,
-            double dispH)
-        {
-            PdfDisplayRect out{};
-            if (ch.right <= ch.left || ch.top <= ch.bottom || pageW <= 0 || pageH <= 0 || dispW <= 0 || dispH <= 0)
-                return out;
-            auto mapPoint = [&](double px, double py) -> std::pair<double, double>
-            {
-                double nx = px / pageW;
-                double ny = (pageH - py) / pageH;
-                double dx = nx, dy = ny;
-                switch (rotQuarter & 3)
-                {
-                case 1: dx = 1.0 - ny; dy = nx; break;
-                case 2: dx = 1.0 - nx; dy = 1.0 - ny; break;
-                case 3: dx = ny; dy = 1.0 - nx; break;
-                default: break;
-                }
-                return { dx * dispW, dy * dispH };
-            };
-            auto [x1, y1] = mapPoint(ch.left, ch.bottom);
-            auto [x2, y2] = mapPoint(ch.right, ch.top);
-            auto [x3, y3] = mapPoint(ch.left, ch.top);
-            auto [x4, y4] = mapPoint(ch.right, ch.bottom);
-            double minX = std::min({ x1, x2, x3, x4 });
-            double maxX = std::max({ x1, x2, x3, x4 });
-            double minY = std::min({ y1, y2, y3, y4 });
-            double maxY = std::max({ y1, y2, y3, y4 });
-            out.x = minX;
-            out.y = minY;
-            out.w = maxX - minX;
-            out.h = maxY - minY;
-            out.valid = (out.w > 0.1 && out.h > 0.1);
-            return out;
-        }
-
         void AppendPdfCodepoint(std::wstring& out, uint32_t cp)
         {
             if (cp == 0) return;
@@ -206,6 +165,125 @@ namespace winrt::Asako_View_UWP::implementation
             return out;
         }
 
+        // Stored annotations use unrotated crop-relative page points (top-left
+        // origin), matching asakoview-core. Apply the PDF page's intrinsic
+        // /Rotate first, then the user's viewing rotation.
+        PdfDisplayRect PdfPageSpaceRectToDisplayRect(
+            double x,
+            double yTop,
+            double w,
+            double h,
+            float cropWidth,
+            float cropHeight,
+            int intrinsicRot,
+            float rotatedWidth,
+            float rotatedHeight,
+            int userRot,
+            double dispW,
+            double dispH)
+        {
+            if (w <= 0 || h <= 0 || cropWidth <= 0 || cropHeight <= 0 ||
+                rotatedWidth <= 0 || rotatedHeight <= 0)
+            {
+                return {};
+            }
+            double rx = x, ry = yTop, rw = w, rh = h;
+            switch (intrinsicRot & 3)
+            {
+            case 1: rx = cropHeight - yTop - h; ry = x; rw = h; rh = w; break;
+            case 2: rx = cropWidth - x - w; ry = cropHeight - yTop - h; rw = w; rh = h; break;
+            case 3: rx = yTop; ry = cropWidth - x - w; rw = h; rh = w; break;
+            default: break;
+            }
+            return PdfPageRectToDisplayRect(
+                rx, ry, rw, rh, rotatedWidth, rotatedHeight, userRot, dispW, dispH);
+        }
+
+        Windows::Foundation::Point PdfPageSpacePointToDisplay(
+            double x,
+            double yTop,
+            float cropWidth,
+            float cropHeight,
+            int intrinsicRot,
+            float rotatedWidth,
+            float rotatedHeight,
+            int userRot,
+            double dispW,
+            double dispH)
+        {
+            if (cropWidth <= 0 || cropHeight <= 0 || rotatedWidth <= 0 || rotatedHeight <= 0)
+            {
+                return Windows::Foundation::Point{ 0.0f, 0.0f };
+            }
+            double nx = x / cropWidth;
+            double ny = yTop / cropHeight;
+            double dx = nx, dy = ny;
+            switch (intrinsicRot & 3)
+            {
+            case 1: dx = 1.0 - ny; dy = nx; break;
+            case 2: dx = 1.0 - nx; dy = 1.0 - ny; break;
+            case 3: dx = ny; dy = 1.0 - nx; break;
+            default: break;
+            }
+            double ux = dx, uy = dy;
+            switch (userRot & 3)
+            {
+            case 1: ux = 1.0 - dy; uy = dx; break;
+            case 2: ux = 1.0 - dx; uy = 1.0 - dy; break;
+            case 3: ux = dy; uy = 1.0 - dx; break;
+            default: break;
+            }
+            return Windows::Foundation::Point{
+                static_cast<float>(ux * dispW), static_cast<float>(uy * dispH) };
+        }
+
+        // Convert a raw PDFium rectangle (bottom-left origin, page/user space)
+        // through the crop box and intrinsic rotation into display DIPs.
+        PdfDisplayRect PdfRawRectToDisplayRect(
+            double left,
+            double bottom,
+            double right,
+            double top,
+            asako::PdfTextPage const& text,
+            int userRot,
+            double dispW,
+            double dispH)
+        {
+            if (right <= left || top <= bottom) return {};
+            if (!(text.cropWidth > 0) || !(text.cropHeight > 0))
+            {
+                // Older/unknown geometry: assume PDFium already returned
+                // coordinates in the displayed page space.
+                return PdfPageRectToDisplayRect(
+                    left, text.heightPt - top, right - left, top - bottom,
+                    text.widthPt, text.heightPt, userRot, dispW, dispH);
+            }
+            return PdfPageSpaceRectToDisplayRect(
+                left - text.cropLeft,
+                (text.cropBottom + text.cropHeight) - top,
+                right - left,
+                top - bottom,
+                text.cropWidth,
+                text.cropHeight,
+                text.intrinsicRotation,
+                text.widthPt,
+                text.heightPt,
+                userRot,
+                dispW,
+                dispH);
+        }
+
+        PdfDisplayRect PdfCharToDisplayRect(
+            asako::PdfTextChar const& ch,
+            asako::PdfTextPage const& text,
+            int rotQuarter,
+            double dispW,
+            double dispH)
+        {
+            return PdfRawRectToDisplayRect(
+                ch.left, ch.bottom, ch.right, ch.top, text, rotQuarter, dispW, dispH);
+        }
+
         std::pair<double, double> DisplayPointToPageNormalized(
             double x,
             double y,
@@ -271,8 +349,16 @@ namespace winrt::Asako_View_UWP::implementation
                 double h = static_cast<double>(ch.top) - ch.bottom;
                 if (w <= 0.01 || h <= 0.01) continue;
                 PdfAnnotRect nr;
-                nr.x = ch.left;
-                nr.y = text.heightPt - ch.top;
+                if (text.cropWidth > 0 && text.cropHeight > 0)
+                {
+                    nr.x = ch.left - text.cropLeft;
+                    nr.y = (text.cropBottom + text.cropHeight) - ch.top;
+                }
+                else
+                {
+                    nr.x = ch.left;
+                    nr.y = text.heightPt - ch.top;
+                }
                 nr.width = w;
                 nr.height = h;
 
@@ -393,6 +479,11 @@ namespace winrt::Asako_View_UWP::implementation
     FrameworkElement MainPage::BuildPdfView(std::shared_ptr<TabSession> const& s)
     {
         if (!s->pdfAnnotLoaded) LoadPdfAnnotations(s);
+        if (!s->bottomBarFoldInitialized)
+        {
+            s->bottomBarFolded = asako::AppPreferences::PdfHudFolded();
+            s->bottomBarFoldInitialized = true;
+        }
         s->immersiveTopBars.clear();
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
@@ -402,10 +493,14 @@ namespace winrt::Asako_View_UWP::implementation
         s->bottomPageInfoText = nullptr;
         s->bottomPageInput = nullptr;
         s->bottomBarLockButton = nullptr;
+        s->bottomBarFoldButton = nullptr;
         s->bottomBarExpandHandle = nullptr;
+        s->topPagePrevButton = nullptr;
         s->topPageButton = nullptr;
         s->topPageText = nullptr;
         s->topPageInput = nullptr;
+        s->topPageNextButton = nullptr;
+        s->topBarFoldButton = nullptr;
 
         Grid layout;
         RowDefinition r0; r0.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
@@ -437,8 +532,7 @@ namespace winrt::Asako_View_UWP::implementation
             int step = s->pdfDoublePage ? 2 : 1;
             if (s->pdfPageIndex > 0)
             {
-                s->pdfPageIndex = std::max(0, s->pdfPageIndex - step);
-                RenderPdfSessionAsync(s);
+                NavigatePdfToPage(s, s->pdfPageIndex - step);
             }
         });
         auto nextBtn = MakeToolbarButton(L"\uE76C", L"下一页", L"下一页 (→)", m_palette);
@@ -449,8 +543,7 @@ namespace winrt::Asako_View_UWP::implementation
             int step = s->pdfDoublePage ? 2 : 1;
             if (s->pdfPageIndex + step < s->pdfPageCount)
             {
-                s->pdfPageIndex += step;
-                RenderPdfSessionAsync(s);
+                NavigatePdfToPage(s, s->pdfPageIndex + step);
             }
         });
 
@@ -593,8 +686,7 @@ namespace winrt::Asako_View_UWP::implementation
                         {
                             auto inner = ws.lock();
                             if (!inner) return;
-                            inner->pdfPageIndex = std::clamp(pg, 0, std::max(0, inner->pdfPageCount - 1));
-                            RenderPdfSessionAsync(inner);
+                            NavigatePdfToPage(inner, pg);
                         });
                     }
                     else
@@ -696,8 +788,7 @@ namespace winrt::Asako_View_UWP::implementation
                     {
                         if (auto live = ws.lock())
                         {
-                            live->pdfPageIndex = std::clamp(page, 0, std::max(0, live->pdfPageCount - 1));
-                            RenderPdfSessionAsync(live);
+                            NavigatePdfToPage(live, page);
                         }
                     });
                     item.Items().Append(jump);
@@ -747,6 +838,7 @@ namespace winrt::Asako_View_UWP::implementation
         bar.Children().Append(fitResetBtn);
         bar.Children().Append(fitWidthBtn);
         bar.Children().Append(actualSizeBtn);
+        bar.Children().Append(BuildTopPageCounter(s));
         bar.Children().Append(spreadBtn);
         bar.Children().Append(rotateBtn);
         bar.Children().Append(paperBtn);
@@ -763,12 +855,13 @@ namespace winrt::Asako_View_UWP::implementation
         bar.Children().Append(exportImageBtn);
         bar.Children().Append(exportPagesBtn);
         bar.Children().Append(exportImagePdfBtn);
-        bar.Children().Append(BuildTopPageCounter(s));
         auto immersiveBtn = MakeToolbarButton(L"", L"沉浸", L"沉浸全屏 (Ctrl+Shift+F11)", m_palette);
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         ScrollViewer barScroll;
         barScroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
@@ -1099,10 +1192,12 @@ namespace winrt::Asako_View_UWP::implementation
         });
         rightStack.Children().Append(lockBtn);
         Button bottomFoldBtn = MakeToolbarButton(L"\uE70D", L"", L"收起底栏（鼠标移至底部任意位置可展开）", m_palette);
+        bottomFoldBtn.Visibility(asako::AppPreferences::ShowBottomBarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         bottomFoldBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
             if (auto live = ws.lock()) SetReaderBottomFolded(live, true);
         });
+        s->bottomBarFoldButton = bottomFoldBtn;
         rightStack.Children().Append(bottomFoldBtn);
         bottomGrid.Children().Append(rightStack);
 
@@ -1230,8 +1325,57 @@ namespace winrt::Asako_View_UWP::implementation
         const int step = (s->pdfDoublePage ? 2 : 1) * (delta < 0 ? -1 : 1);
         const int next = s->pdfPageIndex + step;
         if (next < 0 || next >= s->pdfPageCount) return;
-        s->pdfPageIndex = next;
+        NavigatePdfToPage(s, next);
+    }
+
+    void MainPage::NavigatePdfToPage(
+        std::shared_ptr<TabSession> const& s,
+        int target,
+        bool recordHistory,
+        bool forceRender)
+    {
+        if (!s || s->kind != TabKind::Pdf || s->pdfPageCount <= 0) return;
+        target = std::clamp(target, 0, s->pdfPageCount - 1);
+        const bool changed = target != s->pdfPageIndex;
+        if (!changed && !forceRender) return;
+        if (changed && recordHistory)
+        {
+            if (s->pdfHistoryBack.empty() || s->pdfHistoryBack.back() != s->pdfPageIndex)
+            {
+                s->pdfHistoryBack.push_back(s->pdfPageIndex);
+                if (s->pdfHistoryBack.size() > 64)
+                    s->pdfHistoryBack.erase(s->pdfHistoryBack.begin());
+            }
+            s->pdfHistoryForward.clear();
+        }
+        s->pdfPageIndex = target;
         RenderPdfSessionAsync(s);
+    }
+
+    void MainPage::GoBackPdfHistory(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || s->kind != TabKind::Pdf || s->pdfHistoryBack.empty()) return;
+        const int target = s->pdfHistoryBack.back();
+        s->pdfHistoryBack.pop_back();
+        s->pdfHistoryForward.push_back(s->pdfPageIndex);
+        if (s->pdfHistoryForward.size() > 64)
+            s->pdfHistoryForward.erase(s->pdfHistoryForward.begin());
+        s->pdfPageIndex = std::clamp(target, 0, std::max(0, s->pdfPageCount - 1));
+        RenderPdfSessionAsync(s);
+        ShowToast(winrt::hstring(L"返回第 " + std::to_wstring(s->pdfPageIndex + 1) + L" 页"));
+    }
+
+    void MainPage::GoForwardPdfHistory(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || s->kind != TabKind::Pdf || s->pdfHistoryForward.empty()) return;
+        const int target = s->pdfHistoryForward.back();
+        s->pdfHistoryForward.pop_back();
+        s->pdfHistoryBack.push_back(s->pdfPageIndex);
+        if (s->pdfHistoryBack.size() > 64)
+            s->pdfHistoryBack.erase(s->pdfHistoryBack.begin());
+        s->pdfPageIndex = std::clamp(target, 0, std::max(0, s->pdfPageCount - 1));
+        RenderPdfSessionAsync(s);
+        ShowToast(winrt::hstring(L"前进到第 " + std::to_wstring(s->pdfPageIndex + 1) + L" 页"));
     }
 
     winrt::fire_and_forget MainPage::RenderPdfSessionAsync(std::shared_ptr<TabSession> s)
@@ -1269,8 +1413,12 @@ namespace winrt::Asako_View_UWP::implementation
         asako::PdfRenderedBitmap bmpR;
         asako::PdfTextPage textL;
         asako::PdfTextPage textR;
+        std::vector<asako::PdfPageLink> linksL;
+        std::vector<asako::PdfPageLink> linksR;
         bool needTextL = (s->pdfTextCache.find(leftPage) == s->pdfTextCache.end());
         bool needTextR = showRight && (s->pdfTextCache.find(rightPage) == s->pdfTextCache.end());
+        bool needLinksL = (s->pdfLinkCache.find(leftPage) == s->pdfLinkCache.end());
+        bool needLinksR = showRight && (s->pdfLinkCache.find(rightPage) == s->pdfLinkCache.end());
         co_await winrt::resume_background();
         bmpL = asako::PdfEngine::Instance().RenderPage(docId, leftPage, wL, hL, rot, paper);
         if (showRight)
@@ -1279,11 +1427,15 @@ namespace winrt::Asako_View_UWP::implementation
         }
         if (needTextL) textL = asako::PdfEngine::Instance().GetPageText(docId, leftPage);
         if (needTextR) textR = asako::PdfEngine::Instance().GetPageText(docId, rightPage);
+        if (needLinksL) linksL = asako::PdfEngine::Instance().GetPageLinks(docId, leftPage);
+        if (needLinksR) linksR = asako::PdfEngine::Instance().GetPageLinks(docId, rightPage);
         co_await winrt::resume_foreground(dispatcher);
 
         if (seq != s->pdfRenderSeq || !s->pdfImageLeft) co_return;
         if (needTextL) s->pdfTextCache[leftPage] = std::move(textL);
         if (needTextR) s->pdfTextCache[rightPage] = std::move(textR);
+        if (needLinksL) s->pdfLinkCache[leftPage] = std::move(linksL);
+        if (needLinksR) s->pdfLinkCache[rightPage] = std::move(linksR);
 
         if (!bmpL.bgra.empty())
         {
@@ -2542,7 +2694,7 @@ namespace winrt::Asako_View_UWP::implementation
         double bestDist = 1e18;
         for (size_t i = 0; i < text.chars.size(); ++i)
         {
-            auto r = PdfCharToDisplayRect(text.chars[i], text.widthPt, text.heightPt, s->pdfRotation, width, height);
+            auto r = PdfCharToDisplayRect(text.chars[i], text, s->pdfRotation, width, height);
             if (!r.valid) continue;
             if (x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4)
             {
@@ -2555,6 +2707,80 @@ namespace winrt::Asako_View_UWP::implementation
         }
         if (bestDist <= 28.0 * 28.0) return best;
         return -1;
+    }
+
+    bool MainPage::HitTestPdfLink(
+        std::shared_ptr<TabSession> const& s,
+        int pageIndex,
+        double x,
+        double y,
+        double width,
+        double height,
+        int& outIndex)
+    {
+        outIndex = -1;
+        if (!s || s->kind != TabKind::Pdf || pageIndex < 0 || pageIndex >= s->pdfPageCount ||
+            !(width > 0) || !(height > 0))
+        {
+            return false;
+        }
+        if (asako::PdfEngine::Instance().GetDocumentBackend(s->pdfDocId) != asako::PdfBackend::Pdfium)
+        {
+            return false;
+        }
+        auto it = s->pdfLinkCache.find(pageIndex);
+        if (it == s->pdfLinkCache.end())
+        {
+            it = s->pdfLinkCache.emplace(
+                pageIndex,
+                asako::PdfEngine::Instance().GetPageLinks(s->pdfDocId, pageIndex)).first;
+        }
+        auto const& links = it->second;
+        // PDFium enumerates annotations in z-order; later entries are on top.
+        for (int i = static_cast<int>(links.size()) - 1; i >= 0; --i)
+        {
+            auto const& link = links[i];
+            if (link.uri.empty() && link.targetPage < 0) continue;
+            for (auto rIt = link.rects.rbegin(); rIt != link.rects.rend(); ++rIt)
+            {
+                auto const& rc = *rIt;
+                auto r = PdfPageRectToDisplayRect(
+                    rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                    1.0, 1.0, s->pdfRotation, width, height);
+                if (!r.valid) continue;
+                if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+                {
+                    outIndex = i;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void MainPage::FollowPdfLink(std::shared_ptr<TabSession> const& s, int pageIndex, int linkIndex)
+    {
+        if (!s || s->kind != TabKind::Pdf || s->pdfDocId == 0) return;
+        auto it = s->pdfLinkCache.find(pageIndex);
+        if (it == s->pdfLinkCache.end()) return;
+        auto const& links = it->second;
+        if (linkIndex < 0 || linkIndex >= static_cast<int>(links.size())) return;
+        auto const& link = links[linkIndex];
+        if (!link.uri.empty())
+        {
+            try
+            {
+                (void)Launcher::LaunchUriAsync(Uri(winrt::hstring(link.uri)));
+            }
+            catch (...)
+            {
+                ShowToast(L"无法打开此链接");
+            }
+            return;
+        }
+        if (link.targetPage < 0 || link.targetPage >= s->pdfPageCount) return;
+        if (link.targetPage == s->pdfPageIndex) return;
+        NavigatePdfToPage(s, link.targetPage);
     }
 
     void MainPage::UpdatePdfOverlays(std::shared_ptr<TabSession> const& s)
@@ -2572,6 +2798,15 @@ namespace winrt::Asako_View_UWP::implementation
             float pageW = text.widthPt > 0 ? text.widthPt : pageSize.widthPt;
             float pageH = text.heightPt > 0 ? text.heightPt : pageSize.heightPt;
             if (pageW <= 0 || pageH <= 0) return;
+            const float cropW = text.cropWidth > 0 ? text.cropWidth : pageW;
+            const float cropH = text.cropHeight > 0 ? text.cropHeight : pageH;
+            const int intrinsicRot = text.intrinsicRotation;
+            auto storedToDisplay = [&](double x, double y, double w, double h)
+            {
+                return PdfPageSpaceRectToDisplayRect(
+                    x, y, w, h, cropW, cropH, intrinsicRot,
+                    pageW, pageH, s->pdfRotation, dispW, dispH);
+            };
 
             auto addRect = [&](int start, int end, Color color)
             {
@@ -2580,7 +2815,7 @@ namespace winrt::Asako_View_UWP::implementation
                 int to = std::min(static_cast<int>(text.chars.size()) - 1, end);
                 for (int i = from; i <= to; ++i)
                 {
-                    auto r = PdfCharToDisplayRect(text.chars[i], text.widthPt, text.heightPt, s->pdfRotation, dispW, dispH);
+                    auto r = PdfCharToDisplayRect(text.chars[i], text, s->pdfRotation, dispW, dispH);
                     if (!r.valid) continue;
                     Shapes::Rectangle rect;
                     rect.Width(r.w);
@@ -2600,7 +2835,7 @@ namespace winrt::Asako_View_UWP::implementation
                 int to = std::min(static_cast<int>(text.chars.size()) - 1, end);
                 for (int i = from; i <= to; ++i)
                 {
-                    auto r = PdfCharToDisplayRect(text.chars[i], text.widthPt, text.heightPt, s->pdfRotation, dispW, dispH);
+                    auto r = PdfCharToDisplayRect(text.chars[i], text, s->pdfRotation, dispW, dispH);
                     if (!r.valid) continue;
                     Shapes::Rectangle rect;
                     rect.Width(r.w);
@@ -2656,14 +2891,14 @@ namespace winrt::Asako_View_UWP::implementation
                     {
                         if (a.kind == 0)
                         {
-                            auto dr = PdfPageRectToDisplayRect(rc.x, rc.y, rc.width, rc.height, pageW, pageH, s->pdfRotation, dispW, dispH);
+                            auto dr = storedToDisplay(rc.x, rc.y, rc.width, rc.height);
             addSolidRect(dr, PdfAnnotationColor(a, 92));
                         }
                         else
                         {
                             double lineH = std::max(1.1, rc.height * 0.065);
                             double lineY = a.kind == 1 ? (rc.y + rc.height - lineH * 0.7) : (rc.y + rc.height * 0.5 - lineH * 0.5);
-                            auto dr = PdfPageRectToDisplayRect(rc.x, lineY, rc.width, lineH, pageW, pageH, s->pdfRotation, dispW, dispH);
+                            auto dr = storedToDisplay(rc.x, lineY, rc.width, lineH);
             addSolidRect(dr, PdfAnnotationColor(a, 245));
                         }
                     }
@@ -2724,7 +2959,9 @@ namespace winrt::Asako_View_UWP::implementation
             for (auto const& a : s->pdfAnnotations)
             {
                 if (a.page != pageIndex || a.kind != 4) continue;
-                auto center = PageNormalizedToDisplay(a.noteX / pageW, a.noteY / pageH, s->pdfRotation, dispW, dispH);
+                auto center = PdfPageSpacePointToDisplay(
+                    a.noteX, a.noteY, cropW, cropH, intrinsicRot,
+                    pageW, pageH, s->pdfRotation, dispW, dispH);
                 Border pin;
                 pin.Width(22);
                 pin.Height(22);
@@ -2777,6 +3014,10 @@ namespace winrt::Asako_View_UWP::implementation
         if (!s || !canvas) return;
         auto pt = e.GetCurrentPoint(canvas);
         if (!pt.Properties().IsLeftButtonPressed()) return;
+        s->pdfLinkPress = false;
+        s->pdfLinkPressPage = -1;
+        s->pdfLinkPressIndex = -1;
+        s->pdfLinkPressAnchorChar = -1;
         if (s->pdfInkMode)
         {
             double w = canvas.ActualWidth();
@@ -2802,7 +3043,32 @@ namespace winrt::Asako_View_UWP::implementation
         }
         double w = canvas.ActualWidth();
         double h = canvas.ActualHeight();
-        int idx = FindPdfCharAt(s, pageIndex, pt.Position().X, pt.Position().Y, w, h);
+        const double px = pt.Position().X;
+        const double py = pt.Position().Y;
+        const int mods = static_cast<int>(e.KeyModifiers());
+        int linkIndex = -1;
+        if ((mods & 7) == 0 && (w > 0) && (h > 0) &&
+            HitTestPdfLink(s, pageIndex, px, py, w, h, linkIndex))
+        {
+            // A link press is provisional: dragging starts ordinary text
+            // selection, while a clean press/release follows the link.
+            s->pdfLinkPress = true;
+            s->pdfLinkPressPage = pageIndex;
+            s->pdfLinkPressIndex = linkIndex;
+            s->pdfLinkPressAnchorChar = FindPdfCharAt(s, pageIndex, px, py, w, h);
+            s->pdfLinkPressX = px;
+            s->pdfLinkPressY = py;
+            s->pdfSelDragging = false;
+            s->pdfSelPage = -1;
+            s->pdfSelStart = -1;
+            s->pdfSelEnd = -1;
+            s->pdfSelAnchor = -1;
+            canvas.CapturePointer(e.Pointer());
+            UpdatePdfOverlays(s);
+            e.Handled(true);
+            return;
+        }
+        int idx = FindPdfCharAt(s, pageIndex, px, py, w, h);
         if (idx < 0)
         {
             s->pdfSelPage = -1; s->pdfSelStart = -1; s->pdfSelEnd = -1; s->pdfSelAnchor = -1;
@@ -2824,7 +3090,48 @@ namespace winrt::Asako_View_UWP::implementation
         auto canvas = sender.try_as<Canvas>();
         if (!s || !canvas) return;
         auto pt = e.GetCurrentPoint(canvas);
-        if (!pt.Properties().IsLeftButtonPressed()) return;
+        if (!pt.Properties().IsLeftButtonPressed())
+        {
+            if (!s->pdfInkMode && s->pdfLinkPressPage < 0 && canvas.ActualWidth() > 0 && canvas.ActualHeight() > 0)
+            {
+                int hit = -1;
+                const bool found = HitTestPdfLink(
+                    s, pageIndex, pt.Position().X, pt.Position().Y,
+                    canvas.ActualWidth(), canvas.ActualHeight(), hit);
+                if (found)
+                {
+                    if (s->pdfHoverPage != pageIndex || s->pdfHoverLink != hit)
+                    {
+                        s->pdfHoverPage = pageIndex;
+                        s->pdfHoverLink = hit;
+                        std::wstring tip;
+                        auto it = s->pdfLinkCache.find(pageIndex);
+                        if (it != s->pdfLinkCache.end() &&
+                            hit >= 0 && hit < static_cast<int>(it->second.size()))
+                        {
+                            auto const& link = it->second[hit];
+                            if (!link.uri.empty())
+                            {
+                                tip = link.uri;
+                            }
+                            else if (link.targetPage >= 0)
+                            {
+                                tip = L"跳转至第 " + std::to_wstring(link.targetPage + 1) + L" 页";
+                            }
+                        }
+                        if (!tip.empty())
+                            ToolTipService::SetToolTip(canvas, box_value(winrt::hstring(tip)));
+                    }
+                }
+                else if (s->pdfHoverPage == pageIndex || s->pdfHoverLink >= 0)
+                {
+                    s->pdfHoverPage = -1;
+                    s->pdfHoverLink = -1;
+                    canvas.ClearValue(ToolTipService::ToolTipProperty());
+                }
+            }
+            return;
+        }
         if (s->pdfInkMode)
         {
             if (s->pdfInkDraftPage != pageIndex) return;
@@ -2848,6 +3155,25 @@ namespace winrt::Asako_View_UWP::implementation
             }
             e.Handled(true);
             return;
+        }
+        if (s->pdfLinkPress)
+        {
+            const double dx = pt.Position().X - s->pdfLinkPressX;
+            const double dy = pt.Position().Y - s->pdfLinkPressY;
+            if (dx * dx + dy * dy < 16.0) return;
+            // Dragging off a link begins a normal text selection from the
+            // character under the original press; the link click is cancelled.
+            const int anchor = (s->pdfLinkPressPage == pageIndex) ? s->pdfLinkPressAnchorChar : -1;
+            s->pdfLinkPress = false;
+            s->pdfLinkPressPage = -1;
+            s->pdfLinkPressIndex = -1;
+            s->pdfLinkPressAnchorChar = -1;
+            if (anchor < 0) return;
+            s->pdfSelDragging = true;
+            s->pdfSelPage = pageIndex;
+            s->pdfSelAnchor = anchor;
+            s->pdfSelStart = anchor;
+            s->pdfSelEnd = anchor;
         }
         if (!s->pdfSelDragging || s->pdfSelAnchor < 0) return;
         int idx = FindPdfCharAt(s, pageIndex, pt.Position().X, pt.Position().Y, canvas.ActualWidth(), canvas.ActualHeight());
@@ -2908,7 +3234,33 @@ namespace winrt::Asako_View_UWP::implementation
             e.Handled(true);
             return;
         }
-        if (!s->pdfSelDragging) return;
+        if (s->pdfLinkPress)
+        {
+            const bool samePage = s->pdfLinkPressPage == pageIndex;
+            const int wanted = s->pdfLinkPressIndex;
+            const auto pos = e.GetCurrentPoint(canvas).Position();
+            s->pdfLinkPress = false;
+            s->pdfLinkPressPage = -1;
+            s->pdfLinkPressIndex = -1;
+            s->pdfLinkPressAnchorChar = -1;
+            canvas.ReleasePointerCaptures();
+            int hit = -1;
+            if (samePage &&
+                HitTestPdfLink(s, pageIndex, pos.X, pos.Y, canvas.ActualWidth(), canvas.ActualHeight(), hit) &&
+                hit == wanted)
+            {
+                e.Handled(true);
+                FollowPdfLink(s, pageIndex, hit);
+                return;
+            }
+            e.Handled(true);
+            return;
+        }
+        if (!s->pdfSelDragging)
+        {
+            canvas.ReleasePointerCaptures();
+            return;
+        }
         int idx = FindPdfCharAt(s, pageIndex, e.GetCurrentPoint(canvas).Position().X, e.GetCurrentPoint(canvas).Position().Y,
             canvas.ActualWidth(), canvas.ActualHeight());
         if (idx >= 0 && s->pdfSelAnchor >= 0)
@@ -3285,7 +3637,6 @@ namespace winrt::Asako_View_UWP::implementation
         hitIndex = ((hitIndex % n) + n) % n;
         s->pdfSearchHitIndex = hitIndex;
         auto const& hit = s->pdfSearchHits[hitIndex];
-        s->pdfPageIndex = hit.pageIndex;
         s->pdfSelPage = hit.pageIndex;
         s->pdfSelStart = hit.startChar;
         s->pdfSelEnd = hit.startChar + hit.charCount - 1;
@@ -3295,7 +3646,7 @@ namespace winrt::Asako_View_UWP::implementation
             swprintf_s(sb, L"%d / %d", hitIndex + 1, n);
             s->pdfSearchStatusText.Text(sb);
         }
-        RenderPdfSessionAsync(s);
+        NavigatePdfToPage(s, hit.pageIndex, true, true);
     }
 
     // ------------------------------------------------------------------------

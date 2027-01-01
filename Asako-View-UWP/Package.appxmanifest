@@ -9,7 +9,7 @@
   <Identity
     Name="AsakoView.UWP"
     Publisher="CN=毅董梦华"
-    Version="0.2.0.0" />
+        Version="0.3.0.0" />
 
   <mp:PhoneIdentity PhoneProductId="d8ac5949-0bed-4f05-b379-bea8703a36e0" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

@@ -32,6 +32,13 @@ namespace asako
         constexpr wchar_t const* kKeyPdfHudPinned = L"PdfHudPinned";
         constexpr wchar_t const* kKeyEbookHudPinned = L"EbookHudPinned";
         constexpr wchar_t const* kKeyShowToolbarPageCounter = L"ShowToolbarPageCounter";
+        constexpr wchar_t const* kKeyShowToolbarCollapseButton = L"ShowToolbarCollapseButton";
+        constexpr wchar_t const* kKeyShowBottomBarCollapseButton = L"ShowBottomBarCollapseButton";
+        constexpr wchar_t const* kKeyMarkdownFormatFolded = L"MarkdownFormatFolded";
+        constexpr wchar_t const* kKeyDocumentToolbarFolded = L"DocumentToolbarFolded";
+        constexpr wchar_t const* kKeyPdfHudFolded = L"PdfHudFolded";
+        constexpr wchar_t const* kKeyEbookHudFolded = L"EbookHudFolded";
+        constexpr wchar_t const* kKeyImageFilmstripOpen = L"ImageFilmstripOpen";
         constexpr wchar_t const* kKeyFileTreeWidth = L"FileTreeWidth";
         constexpr double kFileTreeWidthDefault = 268.0;
         constexpr double kFileTreeWidthMin = 200.0;
@@ -1065,6 +1072,76 @@ namespace asako
         SaveBool(kKeyShowToolbarPageCounter, value);
     }
 
+    bool AppPreferences::ShowToolbarCollapseButton()
+    {
+        return LoadBool(kKeyShowToolbarCollapseButton, true);
+    }
+
+    void AppPreferences::SaveShowToolbarCollapseButton(bool value)
+    {
+        SaveBool(kKeyShowToolbarCollapseButton, value);
+    }
+
+    bool AppPreferences::ShowBottomBarCollapseButton()
+    {
+        return LoadBool(kKeyShowBottomBarCollapseButton, true);
+    }
+
+    void AppPreferences::SaveShowBottomBarCollapseButton(bool value)
+    {
+        SaveBool(kKeyShowBottomBarCollapseButton, value);
+    }
+
+    bool AppPreferences::MarkdownFormatFolded()
+    {
+        return LoadBool(kKeyMarkdownFormatFolded, false);
+    }
+
+    void AppPreferences::SaveMarkdownFormatFolded(bool value)
+    {
+        SaveBool(kKeyMarkdownFormatFolded, value);
+    }
+
+    bool AppPreferences::DocumentToolbarFolded()
+    {
+        return LoadBool(kKeyDocumentToolbarFolded, false);
+    }
+
+    void AppPreferences::SaveDocumentToolbarFolded(bool value)
+    {
+        SaveBool(kKeyDocumentToolbarFolded, value);
+    }
+
+    bool AppPreferences::PdfHudFolded()
+    {
+        return LoadBool(kKeyPdfHudFolded, false);
+    }
+
+    void AppPreferences::SavePdfHudFolded(bool value)
+    {
+        SaveBool(kKeyPdfHudFolded, value);
+    }
+
+    bool AppPreferences::EbookHudFolded()
+    {
+        return LoadBool(kKeyEbookHudFolded, false);
+    }
+
+    void AppPreferences::SaveEbookHudFolded(bool value)
+    {
+        SaveBool(kKeyEbookHudFolded, value);
+    }
+
+    bool AppPreferences::ImageFilmstripOpen()
+    {
+        return LoadBool(kKeyImageFilmstripOpen, false);
+    }
+
+    void AppPreferences::SaveImageFilmstripOpen(bool value)
+    {
+        SaveBool(kKeyImageFilmstripOpen, value);
+    }
+
     double AppPreferences::FileTreeWidth()
     {
         return std::clamp(LoadDouble(kKeyFileTreeWidth, kFileTreeWidthDefault),
@@ -1172,6 +1249,13 @@ namespace asako
         SavePdfHudPinned(false);
         SaveEbookHudPinned(false);
         SaveShowToolbarPageCounter(true);
+        SaveShowToolbarCollapseButton(true);
+        SaveShowBottomBarCollapseButton(true);
+        SaveMarkdownFormatFolded(false);
+        SaveDocumentToolbarFolded(false);
+        SavePdfHudFolded(false);
+        SaveEbookHudFolded(false);
+        SaveImageFilmstripOpen(false);
         SaveFileTreeWidth(kFileTreeWidthDefault);
         SaveRememberWindowSize(false);
         SaveImageHoverThumbnail(true);

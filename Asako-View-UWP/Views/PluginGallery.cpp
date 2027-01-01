@@ -618,11 +618,12 @@ namespace winrt::Asako_View_UWP::implementation
             swprintf_s(buf, L"%d / %zu  ·  %u × %u px",
                 s->imgGalleryIndex + 1, s->imgGalleryPages.size(), width, height);
             std::wstring info = buf;
-            if (byteSize > 0) info += L"  ·  " + FormatBytes(byteSize);
-            s->imgInfoText.Text(info);
-        }
-        NotifyPluginGalleryEvent(s, false);
+        if (byteSize > 0) info += L"  ·  " + FormatBytes(byteSize);
+        s->imgInfoText.Text(info);
     }
+    UpdateTopPageCounter(s);
+    NotifyPluginGalleryEvent(s, false);
+}
 
     void MainPage::ShowGalleryLoadError(std::shared_ptr<TabSession> const& s, std::wstring const& message)
     {

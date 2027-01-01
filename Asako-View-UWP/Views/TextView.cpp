@@ -380,6 +380,13 @@ ul,ol { padding-left: 1.6em; }
         s->textPaperBtnLabel = nullptr;
         s->markdownFormatBar = nullptr;
         s->markdownFormatToggleButton = nullptr;
+        s->markdownFormatCollapseButton = nullptr;
+        s->topBarFoldButton = nullptr;
+        if (!s->markdownFormatFoldInitialized)
+        {
+            s->markdownFormatFolded = asako::AppPreferences::MarkdownFormatFolded();
+            s->markdownFormatFoldInitialized = true;
+        }
         Grid layout;
         RowDefinition r0; r0.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
         RowDefinition r1; r1.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
@@ -588,7 +595,9 @@ ul,ol { padding-left: 1.6em; }
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         toolbar.Child(bar);
         Grid::SetRow(toolbar, 0);
@@ -843,10 +852,12 @@ ul,ol { padding-left: 1.6em; }
         auto collapseBtn = MakeToolbarButton(L"\uE70E", L"", L"收起格式工具条", m_palette);
         collapseBtn.Height(26);
         collapseBtn.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
+        collapseBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         collapseBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
             if (auto live = ws.lock()) ToggleMarkdownFormatBar(live, true);
         });
+        s->markdownFormatCollapseButton = collapseBtn;
         Grid::SetColumn(collapseBtn, 1);
         grid.Children().Append(collapseBtn);
         bar.Child(grid);
@@ -875,6 +886,8 @@ ul,ol { padding-left: 1.6em; }
     {
         if (!s) return;
         s->markdownFormatFolded = folded;
+        s->markdownFormatFoldInitialized = true;
+        asako::AppPreferences::SaveMarkdownFormatFolded(folded);
         UpdateMarkdownFormatBarState(s);
     }
 

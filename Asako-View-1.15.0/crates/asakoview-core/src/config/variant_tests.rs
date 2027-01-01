@@ -1188,3 +1188,91 @@ fn reading_bars_defaults_migration_and_sparse_merge() -> Result<()> {
     assert!(!AppConfig::load(&path)?.prefs(scope).show_hud_on_page_change);
     Ok(())
 }
+
+/// 缺键、显式同值和撤销覆盖必须能区分。特别是母版关闭按钮后，旧全量工作区
+/// 不能把反序列化补出的 true 当成用户曾经选择过的覆盖。
+#[test]
+fn panel_defaults_legacy_sparse_and_inheritance() -> Result<()> {
+    let keys = [
+        "show_toolbar_collapse_button",
+        "show_hud_collapse_button",
+        "markdown_format_folded",
+        "toolbar_folded",
+        "pdf_hud_folded",
+        "ebook_hud_folded",
+        "sidebar_open",
+        "presentation_notes_open",
+        "pictures.classic_bar_folded",
+        "pictures.filmstrip_open",
+        "pictures.layers_open",
+        "pictures.editor_sidebar_folded",
+        "pictures.batch_sidebar_folded",
+    ];
+    let c: AppConfig = toml::from_str(
+        r#"
+        show_toolbar_collapse_button = false
+        show_hud_collapse_button = false
+        markdown_format_folded = true
+        toolbar_folded = true
+        pdf_hud_folded = true
+        ebook_hud_folded = true
+        sidebar_open = true
+        presentation_notes_open = true
+        sidebar_panel = "annotations"
+        [pictures]
+        classic_bar_folded = true
+        filmstrip_open = true
+        layers_open = true
+        editor_sidebar_folded = true
+        batch_sidebar_folded = true
+        [[workspaces]]
+        name = "旧版"
+        paths = []
+        [workspaces.prefs]
+    "#,
+    )?;
+    let scope = Some("旧版");
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.toml");
+    c.save(&path)?;
+    let mut c = AppConfig::load(&path)?;
+    let flags = |p: &WindowPrefs| {
+        [
+            p.show_toolbar_collapse_button,
+            p.show_hud_collapse_button,
+            p.markdown_format_folded,
+            p.toolbar_folded,
+            p.pdf_hud_folded,
+            p.ebook_hud_folded,
+            p.sidebar_open,
+            p.presentation_notes_open,
+            p.pictures.classic_bar_folded,
+            p.pictures.filmstrip_open,
+            p.pictures.layers_open,
+            p.pictures.editor_sidebar_folded,
+            p.pictures.batch_sidebar_folded,
+        ]
+    };
+    let defaults = keys.map(|k| k.starts_with("show_"));
+    assert_eq!(flags(&toml::from_str::<WindowPrefs>("")?), defaults);
+    assert_eq!(flags(c.prefs(scope)), defaults.map(|x| !x));
+    assert_eq!(c.prefs(scope).sidebar_panel, SidebarPanel::Annotations);
+    assert!(!c.is_overridden(scope, "sidebar_panel"));
+    for (i, key) in keys.iter().enumerate() {
+        assert!(!c.is_overridden(scope, key), "{key}");
+        c.set_leaf(scope, key, !defaults[i])?;
+        assert!(c.is_overridden(scope, key));
+        c.set_leaf(scope, key, defaults[i])?;
+    }
+    c.set_leaf(scope, "sidebar_panel", SidebarPanel::Files)?;
+    c.save(&path)?;
+    let mut c = AppConfig::load(&path)?;
+    assert_eq!(flags(c.prefs(scope)), defaults);
+    assert_eq!(c.prefs(scope).sidebar_panel, SidebarPanel::Files);
+    for key in keys.into_iter().chain(["sidebar_panel"]) {
+        c.clear_override(scope, key)?;
+    }
+    assert_eq!(flags(c.prefs(scope)), flags(&c));
+    assert_eq!(c.prefs(scope).sidebar_panel, SidebarPanel::Annotations);
+    Ok(())
+}

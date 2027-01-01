@@ -363,6 +363,7 @@ namespace winrt::Asako_View_UWP::implementation
         m_fonts = asako::FontManager::LoadSaved();
         LoadVerticalTabsPreference();
         LoadPluginViewModes();
+        m_toolbarFolded = asako::AppPreferences::DocumentToolbarFolded();
         asako::RustFfi::Instance().EnsureLoaded();
         InitPluginHost();
 
@@ -1470,6 +1471,9 @@ namespace winrt::Asako_View_UWP::implementation
         if (!s || (s->kind != TabKind::Pdf && s->kind != TabKind::Ebook)) return;
         if (s->bottomBarFolded == folded) return;
         s->bottomBarFolded = folded;
+        s->bottomBarFoldInitialized = true;
+        if (s->kind == TabKind::Pdf) asako::AppPreferences::SavePdfHudFolded(folded);
+        else if (s->kind == TabKind::Ebook) asako::AppPreferences::SaveEbookHudFolded(folded);
         s->bottomBarNear = !folded;
         s->bottomBarPageHeld = false;
         s->bottomBarMenuHeld = false;
@@ -1583,27 +1587,50 @@ namespace winrt::Asako_View_UWP::implementation
         ToolTipService::SetToolTip(button, box_value(L"点击输入页码，滚轮翻页"));
 
         std::weak_ptr<TabSession> ws = s;
+        auto navigate = [this, ws](int delta)
+        {
+            auto live = ws.lock();
+            if (!live) return;
+            if (live->kind == TabKind::Pdf) NavigatePdfOffset(live, delta);
+            else if (live->kind == TabKind::Ebook) StepEbookPage(live, delta);
+            else if (live->kind == TabKind::Image) NavigateImageOffset(live, delta);
+        };
+        auto makeArrow = [this, navigate](bool left)
+        {
+            Button arrow;
+            arrow.Width(26);
+            arrow.Height(26);
+            arrow.MinWidth(0);
+            arrow.MinHeight(0);
+            arrow.Padding(ThicknessHelper::FromUniformLength(0));
+            arrow.Background(asako::ThemeManager::Brush(Colors::Transparent()));
+            arrow.BorderThickness(ThicknessHelper::FromUniformLength(0));
+            arrow.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+            arrow.VerticalAlignment(VerticalAlignment::Center);
+            FontIcon icon;
+            icon.Glyph(left ? L"\uE76B" : L"\uE76C");
+            icon.FontSize(13);
+            icon.Foreground(asako::ThemeManager::Brush(m_palette.ink));
+            arrow.Content(icon);
+            arrow.Click([navigate, left](IInspectable const&, RoutedEventArgs const&)
+            {
+                navigate(left ? -1 : 1);
+            });
+            return arrow;
+        };
+        Button prevBtn = makeArrow(true);
+        Button nextBtn = makeArrow(false);
         button.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
             if (auto live = ws.lock()) ShowTopPageInput(live, true);
         });
-        button.PointerWheelChanged([this, ws](IInspectable const&, PointerRoutedEventArgs const& e)
-        {
-            auto live = ws.lock();
-            if (!live) return;
-            const int delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
-            if (delta == 0) return;
-            if (live->kind == TabKind::Pdf) NavigatePdfOffset(live, delta < 0 ? 1 : -1);
-            else if (live->kind == TabKind::Ebook) StepEbookPage(live, delta < 0 ? 1 : -1);
-            e.Handled(true);
-        });
-
         TextBox input;
         input.Width(84);
         input.Height(28);
         input.FontSize(12.5 * m_uiScale);
         input.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
-        input.PlaceholderText(s->kind == TabKind::Ebook ? L"页码或 35%" : L"页码");
+        input.PlaceholderText(s->kind == TabKind::Ebook ? L"页码或 35%" :
+            (s->kind == TabKind::Image ? L"图片序号" : L"页码"));
         input.Visibility(Visibility::Collapsed);
         input.VerticalAlignment(VerticalAlignment::Center);
         input.KeyDown([this, ws](IInspectable const& sender, KeyRoutedEventArgs const& e)
@@ -1630,11 +1657,28 @@ namespace winrt::Asako_View_UWP::implementation
                 ShowTopPageInput(live, false);
         });
 
+        s->topPagePrevButton = prevBtn;
         s->topPageButton = button;
         s->topPageText = text;
         s->topPageInput = input;
+        s->topPageNextButton = nextBtn;
+        // The whole group captures the wheel so it never scrolls the document.
+        host.PointerWheelChanged([this, ws](IInspectable const&, PointerRoutedEventArgs const& e)
+        {
+            auto live = ws.lock();
+            if (!live) return;
+            const int delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            if (delta == 0) return;
+            e.Handled(true);
+            if (live->topPageInput && live->topPageInput.Visibility() == Visibility::Visible) return;
+            if (live->kind == TabKind::Pdf) NavigatePdfOffset(live, delta < 0 ? 1 : -1);
+            else if (live->kind == TabKind::Ebook) StepEbookPage(live, delta < 0 ? 1 : -1);
+            else if (live->kind == TabKind::Image) NavigateImageOffset(live, delta < 0 ? 1 : -1);
+        });
+        host.Children().Append(prevBtn);
         host.Children().Append(button);
         host.Children().Append(input);
+        host.Children().Append(nextBtn);
         UpdateTopPageCounter(s);
         return host;
     }
@@ -1642,33 +1686,74 @@ namespace winrt::Asako_View_UWP::implementation
     void MainPage::UpdateTopPageCounter(std::shared_ptr<TabSession> const& s)
     {
         if (!s || !s->topPageButton || !s->topPageText) return;
+        const int imageTotal = s->kind == TabKind::Image
+            ? (s->imgIsGallery ? static_cast<int>(s->imgGalleryPages.size())
+                               : static_cast<int>(s->imgFolderFiles.size()))
+            : 0;
         const bool supported = (s->kind == TabKind::Pdf && s->pdfPageCount > 0) ||
-            (s->kind == TabKind::Ebook && s->ebookChapters && !s->ebookChapters->empty());
+            (s->kind == TabKind::Ebook && s->ebookChapters && !s->ebookChapters->empty()) ||
+            (s->kind == TabKind::Image && imageTotal > 1);
         const bool enabled = supported && asako::AppPreferences::ShowToolbarPageCounter();
         const bool editing = s->topPageInput && s->topPageInput.Visibility() == Visibility::Visible;
+        auto setArrows = [&](bool visible, bool prevEnabled, bool nextEnabled)
+        {
+            if (s->topPagePrevButton)
+            {
+                s->topPagePrevButton.Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
+                s->topPagePrevButton.IsEnabled(visible && prevEnabled && !editing);
+            }
+            if (s->topPageNextButton)
+            {
+                s->topPageNextButton.Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
+                s->topPageNextButton.IsEnabled(visible && nextEnabled && !editing);
+            }
+        };
         if (!enabled)
         {
             if (s->topPageInput) s->topPageInput.Visibility(Visibility::Collapsed);
             s->topPageButton.Visibility(Visibility::Collapsed);
+            setArrows(false, false, false);
             return;
         }
-        s->topPageButton.Visibility(editing ? Visibility::Collapsed : Visibility::Visible);
-        if (editing) return;
 
         auto host = ContentHostGrid();
         const double width = host ? host.ActualWidth() : 0.0;
         const bool compact = width > 0.0 && width < 640.0;
+        const bool showArrows = width <= 0.0 || width >= 420.0;
+        s->topPageButton.Visibility(editing ? Visibility::Collapsed : Visibility::Visible);
+        if (editing)
+        {
+            setArrows(showArrows, false, false);
+            return;
+        }
         std::wstring hint;
+        bool canPrev = false;
+        bool canNext = false;
         if (s->kind == TabKind::Pdf)
         {
             const int total = std::max(1, s->pdfPageCount);
             const int left = std::clamp(s->pdfPageIndex, 0, total - 1);
+            const int step = s->pdfDoublePage ? 2 : 1;
+            canPrev = left > 0;
+            canNext = left + step < total;
             const bool showRight = s->pdfDoublePage && left + 1 < total;
             const int first = left + 1;
             const int last = showRight ? left + 2 : first;
             const std::wstring range = showRight ? (std::to_wstring(first) + L"–" + std::to_wstring(last)) : std::to_wstring(first);
-        s->topPageText.Text(compact ? std::to_wstring(first) : (range + L" / " + std::to_wstring(total)));
+            s->topPageText.Text(compact ? std::to_wstring(first) : (range + L" / " + std::to_wstring(total)));
             hint = L"第 " + range + L" / " + std::to_wstring(total) + L" 页 · 点击输入页码，滚轮翻页";
+        }
+        else if (s->kind == TabKind::Image)
+        {
+            const int total = std::max(1, imageTotal);
+            const int index = s->imgIsGallery ? s->imgGalleryIndex : s->imgFolderIndex;
+            const int current = std::clamp(index + 1, 1, total);
+            s->topPageText.Text(compact ? std::to_wstring(current)
+                : (std::to_wstring(current) + L" / " + std::to_wstring(total)));
+            hint = L"第 " + std::to_wstring(current) + L" / " + std::to_wstring(total) +
+                L" 张 · 点击输入图片序号，滚轮翻图";
+            canPrev = current > 1;
+            canNext = current < total;
         }
         else
         {
@@ -1682,7 +1767,14 @@ namespace winrt::Asako_View_UWP::implementation
             hint = L"约 " + std::to_wstring(current) + L" / " + std::to_wstring(total) +
                 L" 页 · 已读 " + std::to_wstring(percent) +
                 L"% · 每约 600 个正文字符为一页 · 点击输入页码或 35% 跳转，滚轮翻页";
+            canPrev = current > 1;
+            canNext = current < total;
         }
+        setArrows(showArrows, canPrev, canNext);
+        if (s->topPagePrevButton)
+            ToolTipService::SetToolTip(s->topPagePrevButton, box_value(s->kind == TabKind::Image ? L"上一张" : L"上一页"));
+        if (s->topPageNextButton)
+            ToolTipService::SetToolTip(s->topPageNextButton, box_value(s->kind == TabKind::Image ? L"下一张" : L"下一页"));
         ToolTipService::SetToolTip(s->topPageButton, box_value(winrt::hstring(hint)));
     }
 
@@ -1692,6 +1784,23 @@ namespace winrt::Asako_View_UWP::implementation
         {
             (void)id;
             if (tab) UpdateTopPageCounter(tab);
+        }
+    }
+
+    void MainPage::RefreshToolbarFoldButtons()
+    {
+        const bool showTop = asako::AppPreferences::ShowToolbarCollapseButton();
+        const bool showBottom = asako::AppPreferences::ShowBottomBarCollapseButton();
+        for (auto& [id, tab] : m_tabs)
+        {
+            (void)id;
+            if (!tab) continue;
+            if (tab->topBarFoldButton)
+                tab->topBarFoldButton.Visibility(showTop ? Visibility::Visible : Visibility::Collapsed);
+            if (tab->markdownFormatCollapseButton)
+                tab->markdownFormatCollapseButton.Visibility(showTop ? Visibility::Visible : Visibility::Collapsed);
+            if (tab->bottomBarFoldButton)
+                tab->bottomBarFoldButton.Visibility(showBottom ? Visibility::Visible : Visibility::Collapsed);
         }
     }
 
@@ -1712,6 +1821,7 @@ namespace winrt::Asako_View_UWP::implementation
             s->topPageInput.Text(L"");
             s->topPageInput.Visibility(Visibility::Visible);
             s->topPageButton.Visibility(Visibility::Collapsed);
+            UpdateTopPageCounter(s);
             try
             {
                 s->topPageInput.Focus(FocusState::Programmatic);
@@ -1744,13 +1854,26 @@ namespace winrt::Asako_View_UWP::implementation
         {
             CommitEbookPageInput(s, text);
         }
+        else if (s->kind == TabKind::Image)
+        {
+            const int total = s->imgIsGallery
+                ? static_cast<int>(s->imgGalleryPages.size())
+                : static_cast<int>(s->imgFolderFiles.size());
+            int page = 0;
+            if (!ParseReaderPageInput(text, total, page))
+            {
+                ShowToast(L"请输入图片序号（如 3）");
+                return;
+            }
+            ShowTopPageInput(s, false);
+            NavigateImageToIndex(s, page - 1);
+        }
     }
 
     void MainPage::JumpToPdfPage(std::shared_ptr<TabSession> const& s, int page)
     {
         if (!s || s->kind != TabKind::Pdf || s->pdfPageCount <= 0) return;
-        s->pdfPageIndex = std::clamp(page - 1, 0, s->pdfPageCount - 1);
-        RenderPdfSessionAsync(s);
+        NavigatePdfToPage(s, page - 1);
     }
 
     void MainPage::ShowPdfPageInput(std::shared_ptr<TabSession> const& s, bool show)
@@ -2103,6 +2226,7 @@ namespace winrt::Asako_View_UWP::implementation
     {
         if (m_toolbarFolded == folded) return;
         m_toolbarFolded = folded;
+        asako::AppPreferences::SaveDocumentToolbarFolded(folded);
         m_toolbarFoldNear = false;
         if (folded) EnsureToolbarFoldOverlay();
         ApplyImmersiveBarsAndOverlays();
@@ -4811,6 +4935,17 @@ namespace winrt::Asako_View_UWP::implementation
             if (!TryHandleEscapeBlockingState(s)) ExecuteEscapePolicy();
             e.Handled(true);
         }
+        else if (alt && !ctrl && (key == VirtualKey::Left || key == VirtualKey::Right))
+        {
+            auto focused = FocusManager::GetFocusedElement(XamlRoot());
+            if (focused && focused.try_as<TextBox>()) return;
+            if (auto s = GetActiveSession(); s && s->kind == TabKind::Pdf)
+            {
+                if (key == VirtualKey::Left) GoBackPdfHistory(s);
+                else GoForwardPdfHistory(s);
+                e.Handled(true);
+            }
+        }
         else if (alt && !ctrl && key == VirtualKey::Z)
         {
             const bool wrap = !asako::AppPreferences::SourceWordWrap();
@@ -4948,7 +5083,7 @@ namespace winrt::Asako_View_UWP::implementation
                 {
                     int step = s->pdfDoublePage ? 2 : 1;
                     int next = std::clamp(s->pdfPageIndex + delta * step, 0, std::max(0, s->pdfPageCount - 1));
-                    if (next != s->pdfPageIndex) { s->pdfPageIndex = next; RenderPdfSessionAsync(s); }
+                    if (next != s->pdfPageIndex) NavigatePdfToPage(s, next);
                     e.Handled(true);
                 }
                 else if (s->kind == TabKind::Image)

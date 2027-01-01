@@ -9,10 +9,10 @@ name = "asakoview_ffi"
 crate-type = ["cdylib"]
 
 [dependencies]
-asakoview-core = { path = "../Asako-View-1.14.0/crates/asakoview-core" }
-asakoview-text = { path = "../Asako-View-1.14.0/crates/asakoview-text" }
-asakoview-office = { path = "../Asako-View-1.14.0/crates/asakoview-office" }
-asakoview-image = { path = "../Asako-View-1.14.0/crates/asakoview-image" }
+asakoview-core = { path = "../Asako-View-1.15.0/crates/asakoview-core" }
+asakoview-text = { path = "../Asako-View-1.15.0/crates/asakoview-text" }
+asakoview-office = { path = "../Asako-View-1.15.0/crates/asakoview-office" }
+asakoview-image = { path = "../Asako-View-1.15.0/crates/asakoview-image" }
 anyhow = "1"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "ico"] }

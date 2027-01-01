@@ -10,6 +10,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, ops::RangeInclusive, path::PathBuf};
 
+mod header;
+pub use header::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PageId(pub u64);
 
@@ -177,6 +180,7 @@ pub struct PdfEditProbe {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditSnapshot {
+    pub header_footer: HeaderFooter,
     pub document: DocumentId,
     pub source_stamp: Version,
     pub pages: Vec<PageSlot>,
@@ -190,6 +194,7 @@ pub struct EditSnapshot {
 impl EditSnapshot {
     pub fn new(doc: &DocumentMetadata, source_stamp: Version) -> Self {
         Self {
+            header_footer: HeaderFooter::Keep,
             document: doc.id,
             source_stamp,
             pages: doc
@@ -225,6 +230,19 @@ impl EditSnapshot {
                 .context("复制页缺少冻结来源"),
             s => Ok(s),
         }
+    }
+    /// gap 在删除前的页表上计数，源页前后两个间隙都代表原位。仅旋转受影响切片。
+    pub fn move_to_gap(&mut self, from: usize, gap: usize) -> Option<usize> {
+        if from >= self.pages.len() || gap > self.pages.len() {
+            return None;
+        }
+        let to = gap - usize::from(from < gap);
+        match to.cmp(&from) {
+            std::cmp::Ordering::Equal => return None,
+            std::cmp::Ordering::Less => self.pages[to..=from].rotate_right(1),
+            std::cmp::Ordering::Greater => self.pages[from..=to].rotate_left(1),
+        }
+        Some(to)
     }
     /// 复制的是此刻的草稿，不是动态引用；随后改动原页不影响副本。
     pub fn duplicate(&mut self, index: usize, id: PageId) -> Result<()> {
@@ -328,6 +346,8 @@ pub enum PdfExportFormat {
 }
 #[derive(Clone, Debug)]
 pub struct PdfExportOptions {
+    /// 默认保留文档中的页码；显式重编时才以输出顺序计数。
+    pub renumber: bool,
     pub format: PdfExportFormat,
     /// 0 起闭区间，空列表表示全部；保留调用方顺序，拒绝重复。
     pub ranges: Vec<RangeInclusive<usize>>,
@@ -341,6 +361,7 @@ pub struct PdfExportOptions {
 impl PdfExportOptions {
     pub fn new(format: PdfExportFormat, output: PathBuf) -> Self {
         Self {
+            renumber: false,
             format,
             ranges: vec![],
             dpi: 150,

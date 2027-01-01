@@ -129,6 +129,20 @@ namespace asako
         static void SaveEbookHudPinned(bool value);
         static bool ShowToolbarPageCounter();
         static void SaveShowToolbarPageCounter(bool value);
+        static bool ShowToolbarCollapseButton();
+        static void SaveShowToolbarCollapseButton(bool value);
+        static bool ShowBottomBarCollapseButton();
+        static void SaveShowBottomBarCollapseButton(bool value);
+        static bool MarkdownFormatFolded();
+        static void SaveMarkdownFormatFolded(bool value);
+        static bool DocumentToolbarFolded();
+        static void SaveDocumentToolbarFolded(bool value);
+        static bool PdfHudFolded();
+        static void SavePdfHudFolded(bool value);
+        static bool EbookHudFolded();
+        static void SaveEbookHudFolded(bool value);
+        static bool ImageFilmstripOpen();
+        static void SaveImageFilmstripOpen(bool value);
         static double FileTreeWidth();
         static void SaveFileTreeWidth(double width);
 

@@ -6,6 +6,7 @@ pub mod flow;
 pub mod pdf_edit;
 pub mod storage;
 pub mod tile;
+pub mod toc;
 pub mod viewport;
 
 pub use document::*;

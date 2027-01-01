@@ -155,6 +155,17 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::Controls::TextBox pdfSearchBox{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock pdfSearchStatusText{ nullptr };
         std::unordered_map<int, asako::PdfTextPage> pdfTextCache;
+        std::unordered_map<int, std::vector<asako::PdfPageLink>> pdfLinkCache;
+        bool pdfLinkPress = false;
+        int pdfLinkPressPage = -1;
+        int pdfLinkPressIndex = -1;
+        int pdfLinkPressAnchorChar = -1;
+        double pdfLinkPressX = 0.0;
+        double pdfLinkPressY = 0.0;
+        int pdfHoverPage = -1;
+        int pdfHoverLink = -1;
+        std::vector<int> pdfHistoryBack;
+        std::vector<int> pdfHistoryForward;
         std::wstring pdfSearchQuery;
         std::vector<asako::PdfSearchHit> pdfSearchHits;
         int pdfSearchHitIndex = -1;
@@ -220,6 +231,7 @@ namespace winrt::Asako_View_UWP::implementation
         uint64_t imgHoverThumbToken = 0;
         std::wstring imgDecodeLabel;
         bool imgFilmstripVisible = false;
+        bool imgFilmstripInitialized = false;
         Windows::UI::Xaml::Controls::Border imgFilmstripPanel{ nullptr };
         Windows::UI::Xaml::Controls::ScrollViewer imgFilmstripScroller{ nullptr };
         std::vector<Windows::UI::Xaml::Controls::Button> imgFilmstripButtons;
@@ -270,6 +282,7 @@ namespace winrt::Asako_View_UWP::implementation
         bool isDirty = false;
         bool textWebMode = false;
         bool markdownFormatFolded = false;
+        bool markdownFormatFoldInitialized = false;
         Windows::UI::Xaml::Controls::Border textHostContainer{ nullptr };
         Windows::UI::Xaml::Controls::TextBox textEditorBox{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textEncodingText{ nullptr };
@@ -281,6 +294,7 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::Controls::TextBlock textDirtyText{ nullptr };
         Windows::UI::Xaml::Controls::Border markdownFormatBar{ nullptr };
         Windows::UI::Xaml::Controls::Button markdownFormatToggleButton{ nullptr };
+        Windows::UI::Xaml::Controls::Button markdownFormatCollapseButton{ nullptr };
         Windows::UI::Xaml::Controls::Border textFindBar{ nullptr };
         Windows::UI::Xaml::Controls::TextBox textSearchBox{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textSearchStatusText{ nullptr };
@@ -341,6 +355,7 @@ namespace winrt::Asako_View_UWP::implementation
         // preferences persist per reader kind; folding is per tab.
         bool bottomBarNear = false;
         bool bottomBarFolded = false;
+        bool bottomBarFoldInitialized = false;
         bool bottomBarPageHeld = false;
         bool bottomBarMenuHeld = false;
         bool bottomBarPulsing = false;
@@ -351,10 +366,14 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::Controls::TextBlock bottomPageInfoText{ nullptr };
         Windows::UI::Xaml::Controls::TextBox bottomPageInput{ nullptr };
         Windows::UI::Xaml::Controls::Button bottomBarLockButton{ nullptr };
+        Windows::UI::Xaml::Controls::Button bottomBarFoldButton{ nullptr };
         Windows::UI::Xaml::Controls::Button bottomBarExpandHandle{ nullptr };
+        Windows::UI::Xaml::Controls::Button topPagePrevButton{ nullptr };
         Windows::UI::Xaml::Controls::Button topPageButton{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock topPageText{ nullptr };
         Windows::UI::Xaml::Controls::TextBox topPageInput{ nullptr };
+        Windows::UI::Xaml::Controls::Button topPageNextButton{ nullptr };
+        Windows::UI::Xaml::Controls::Button topBarFoldButton{ nullptr };
         Windows::UI::Xaml::Controls::ScrollViewer ebookScroller{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock ebookZoomText{ nullptr };
         Windows::UI::Xaml::Controls::Border ebookJumpHost{ nullptr };
@@ -536,6 +555,9 @@ namespace winrt::Asako_View_UWP::implementation
         bool ImmersiveEdgeNavigationAvailable(std::shared_ptr<TabSession> const& s) const;
         void NavigateImmersiveEdge(std::shared_ptr<TabSession> const& s, bool left);
         void NavigatePdfOffset(std::shared_ptr<TabSession> const& s, int delta);
+        void NavigatePdfToPage(std::shared_ptr<TabSession> const& s, int target, bool recordHistory = true, bool forceRender = false);
+        void GoBackPdfHistory(std::shared_ptr<TabSession> const& s);
+        void GoForwardPdfHistory(std::shared_ptr<TabSession> const& s);
         void ScrollReaderByScreen(std::shared_ptr<TabSession> const& s, bool forward);
         winrt::fire_and_forget ShowImmersiveHintAsync(uint64_t token);
         void UpdateHostHover(Windows::Foundation::Point const& position);
@@ -639,6 +661,8 @@ namespace winrt::Asako_View_UWP::implementation
         double EffectivePdfZoom(std::shared_ptr<TabSession> const& s) const;
         asako::PdfTextPage const& GetPdfPageTextCached(std::shared_ptr<TabSession> const& s, int pageIndex);
         int FindPdfCharAt(std::shared_ptr<TabSession> const& s, int pageIndex, double x, double y, double width, double height);
+        bool HitTestPdfLink(std::shared_ptr<TabSession> const& s, int pageIndex, double x, double y, double width, double height, int& outIndex);
+        void FollowPdfLink(std::shared_ptr<TabSession> const& s, int pageIndex, int linkIndex);
         void UpdatePdfOverlays(std::shared_ptr<TabSession> const& s);
         void OnPdfCanvasPointerPressed(std::shared_ptr<TabSession> const& s, int pageIndex, IInspectable const& sender, Windows::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void OnPdfCanvasPointerMoved(std::shared_ptr<TabSession> const& s, int pageIndex, IInspectable const& sender, Windows::UI::Xaml::Input::PointerRoutedEventArgs const& e);
@@ -684,6 +708,7 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::Controls::StackPanel BuildTopPageCounter(std::shared_ptr<TabSession> const& s);
         void UpdateTopPageCounter(std::shared_ptr<TabSession> const& s);
         void RefreshTopPageCounters();
+        void RefreshToolbarFoldButtons();
         void ShowTopPageInput(std::shared_ptr<TabSession> const& s, bool show);
         void CommitTopPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text);
         void JumpToPdfPage(std::shared_ptr<TabSession> const& s, int page);

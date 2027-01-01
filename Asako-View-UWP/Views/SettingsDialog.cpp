@@ -639,6 +639,8 @@ namespace winrt::Asako_View_UWP::implementation
         asako::PdfEngine::Instance().SetPreference(asako::PdfBackendPreference::Auto);
         asako::AppPreferences::ResetReaderDefaults();
         SyncImageZoomPreferenceToOpenImages(true);
+        RefreshTopPageCounters();
+        RefreshToolbarFoldButtons();
         for (auto& [id, tab] : m_tabs)
         {
             if (tab && tab->kind == TabKind::Text && tab->textEditorBox)
@@ -1182,11 +1184,23 @@ namespace winrt::Asako_View_UWP::implementation
             {
                 asako::AppPreferences::SaveImmersiveBottomBarHover(on);
             }));
-        AddSettingsRow(readStack, p, L"在顶部工具栏显示 PDF 和电子书页码", L"在顶部工具栏右侧显示实时页数：PDF 物理页/双页、电子书估算页。点击原地输入页码或百分比，滚轮翻页；窄窗自动缩略。",
+        AddSettingsRow(readStack, p, L"在顶部工具栏显示页码和翻页箭头", L"在左侧工具组后显示实时页数与 ‹/› 翻页箭头：PDF 物理页/双页、电子书估算页、图片与图集序号。点击原地输入页码、百分比或图片序号，滚轮翻页；窄窗自动缩略并在过窄时隐藏箭头。",
             MakeToggle(p, asako::AppPreferences::ShowToolbarPageCounter(), [this](bool on)
             {
                 asako::AppPreferences::SaveShowToolbarPageCounter(on);
                 RefreshTopPageCounters();
+            }));
+        AddSettingsRow(readStack, p, L"显示上方工具栏收起按钮", L"关闭后隐藏顶部工具栏与 Markdown 格式工具条的收起箭头；悬停标题栏正下方仍可通过展开把手恢复，沉浸全屏入口保留。",
+            MakeToggle(p, asako::AppPreferences::ShowToolbarCollapseButton(), [this](bool on)
+            {
+                asako::AppPreferences::SaveShowToolbarCollapseButton(on);
+                RefreshToolbarFoldButtons();
+            }));
+        AddSettingsRow(readStack, p, L"显示下方工具栏收起按钮", L"关闭后隐藏 PDF 与电子书底栏的收起按钮；靠近底边仍可通过展开把手恢复，锁定键与全屏入口保留。",
+            MakeToggle(p, asako::AppPreferences::ShowBottomBarCollapseButton(), [this](bool on)
+            {
+                asako::AppPreferences::SaveShowBottomBarCollapseButton(on);
+                RefreshToolbarFoldButtons();
             }));
         AddSettingsRow(readStack, p, L"翻页时自动显示底部栏", L"默认关闭：底栏只在鼠标靠近内容底边时浮现，锁定后常驻。开启后，翻页会在底部短暂唤醒底栏；手动收起时不打扰。",
             MakeToggle(p, asako::AppPreferences::ShowHudOnPageChange(), [](bool on)
@@ -2114,7 +2128,7 @@ namespace winrt::Asako_View_UWP::implementation
             AddSettingsNote(pdfiumStack, p, L"提示：" + m_pdfiumComponentNotice);
         }
         AddSettingsNote(pdfiumStack, p,
-            L"来源：bblanchon/pdfium-binaries chromium/8218（与 AsakoView 1.14.0 使用相同版本与 SHA-256）。下载需要网络；安装完成后可在 设置 → 阅读 → PDF 渲染引擎 选择后端。");
+            L"来源：bblanchon/pdfium-binaries chromium/8218（与 AsakoView 1.15.0 使用相同版本与 SHA-256）。下载需要网络；安装完成后可在 设置 → 阅读 → PDF 渲染引擎 选择后端。");
         page.Children().Append(MakeSettingsCard(p, pdfiumStack));
 
         StackPanel compStack;
@@ -2123,7 +2137,7 @@ namespace winrt::Asako_View_UWP::implementation
         AddSettingsRow(compStack, p, L"演示文稿", L"PPTX / PPT 等经 Rust Office 引擎离线排版为 PDF 副本；复杂旧版版式可能降级。", MakeSettingsPill(p, L"内置引擎"));
         AddSettingsRow(compStack, p, L"表格与图片编辑器", L"离线 WebView2 编辑器：CSV / TSV / XLSX 表格编辑，图片画笔/图形/橡皮擦/文字，以及矩形/椭圆/套索/多边形选区的移动、填充、复制、取消与删除、裁至选区、裁剪、90°/自由角度旋转、水平/垂直翻转、区域与画笔式马赛克/高斯模糊、亮度/对比度/饱和度/色相/色温调色、像素擦除和边框；图片导出支持 PNG/JPEG/WebP/TIFF/BMP/GIF/ICO 副本及单页纯图片 PDF，表格写回经校验。", MakeSettingsPill(p, L"WebView2", true));
         AddSettingsRow(compStack, p, L"扩展视图协议", L"标签页扩展可接收 view_controls 与 tab_style 能力：通过 view_bars 收起或展开宿主标签栏、view_fullscreen / exit_fullscreen 同步 DOM 全屏，并通过 setTabStyle / tab_style 动态更新标题、图标、徽标、状态点与强调/底色；侧栏扩展保持原行为。", MakeSettingsPill(p, L"1.12 协议", true));
-        AddSettingsRow(compStack, p, L"图像解码", L"常见位图优先由 XAML / WIC 解码，失败时回退到 asakoview-image 1.14.0；HEIC / AVIF / JPEG XL、HIF、PAM、farbfeld、MPO/JIF 与更多 RAW 变体等由 Rust 内建解码或受控 WIC 回退处理，WebP / EXR / JP2 等亦同；图集同样回退 Rust 引擎。", MakeSettingsPill(p, L"WIC + Rust"));
+        AddSettingsRow(compStack, p, L"图像解码", L"常见位图优先由 XAML / WIC 解码，失败时回退到 asakoview-image 1.15.0；HEIC / AVIF / JPEG XL、HIF、PAM、farbfeld、MPO/JIF 与更多 RAW 变体等由 Rust 内建解码或受控 WIC 回退处理，WebP / EXR / JP2 等亦同；图集同样回退 Rust 引擎。", MakeSettingsPill(p, L"WIC + Rust"));
         AddSettingsRow(compStack, p, L"PSD / PSB 图层", L"在看图器中后台探测图层树；多图层时显示“图层”按钮，切换眼睛后由 Rust 重新合成不超过 4096 px 的预览，含调整层或特殊特效时会标注近似合成。", MakeSettingsPill(p, L"Rust 图层合成", true));
         AddSettingsRow(compStack, p, L"图片格式诊断", L"加载失败时区分 XAML/WIC 与 Rust asakoview-image 两个阶段，提示可选编解码器、空文件、权限、占用、大小或伪装成图片的网页文件，并支持复制已隐藏本地路径的脱敏诊断。", MakeSettingsPill(p, L"分阶段诊断", true));
         page.Children().Append(MakeSettingsCard(p, compStack));
@@ -2139,7 +2153,7 @@ namespace winrt::Asako_View_UWP::implementation
         StackPanel page;
         page.Spacing(12);
 
-        std::wstring version = L"0.2.0.0";
+        std::wstring version = L"0.3.0.0";
         try
         {
             auto v = Windows::ApplicationModel::Package::Current().Id().Version();
@@ -2175,7 +2189,7 @@ namespace winrt::Asako_View_UWP::implementation
         appName.FontWeight(SemiboldWeight());
         appName.Foreground(asako::ThemeManager::Brush(p.ink));
         TextBlock ver;
-        ver.Text(L"版本 v" + version + L"  ·  上游 AsakoView 1.14.0");
+        ver.Text(L"版本 v" + version + L"  ·  上游 AsakoView 1.15.0");
         ver.FontSize(12);
         ver.TextWrapping(TextWrapping::Wrap);
         ver.Foreground(asako::ThemeManager::Brush(p.muted));
@@ -2219,8 +2233,8 @@ namespace winrt::Asako_View_UWP::implementation
         StackPanel licLines;
         licLines.Spacing(4);
         licLines.Margin(ThicknessHelper::FromLengths(0, 4, 0, 0));
-        licLines.Children().Append(MakeSettingsText(L"AsakoView 1.14.0 — MIT License · Copyright (c) 2026 朝禊ASOGI (AsaMisogi)", 12, p.ink));
-        licLines.Children().Append(MakeSettingsText(L"UWP 版复用上游 1.14.0 的 Rust 核心 crate（core/text/office/image）、图片编辑引擎、插件网络/会话语义与设计系统；上游仅保留构建所需组件。", 11.5, p.muted));
+        licLines.Children().Append(MakeSettingsText(L"AsakoView 1.15.0 — MIT License · Copyright (c) 2026 朝禊ASOGI (AsaMisogi)", 12, p.ink));
+        licLines.Children().Append(MakeSettingsText(L"UWP 版复用上游 1.15.0 的 Rust 核心 crate（core/text/office/image）、图片编辑引擎、插件网络/会话语义与设计系统；上游仅保留构建所需组件。", 11.5, p.muted));
         licLines.Children().Append(MakeSettingsText(L"第三方组件包括 PDFium（设置 → 组件 按需下载安装，随组件附带许可证声明）、RaTeX、resvg、rustybuzz、ureq 等；完整许可见上游 LICENSE 与各依赖发行说明。", 11.5, p.muted));
         licStack.Children().Append(licLines);
         page.Children().Append(MakeSettingsCard(p, licStack));
@@ -2231,7 +2245,7 @@ namespace winrt::Asako_View_UWP::implementation
         upLines.Spacing(4);
         upLines.Margin(ThicknessHelper::FromLengths(0, 4, 0, 0));
         upLines.Children().Append(MakeSettingsText(L"UWP 版目前不内置自动更新或签名校验更新流程；请通过发布渠道或 Visual Studio 重新部署。", 11.5, p.muted));
-        upLines.Children().Append(MakeSettingsText(L"此构建基于 AsakoView 1.14.0 的核心依赖；插件市场与上游 GitHub topic 同步，但插件运行时是 UWP 专用的 AppContainer 安全实现。", 11.5, p.muted));
+        upLines.Children().Append(MakeSettingsText(L"此构建基于 AsakoView 1.15.0 的核心依赖；插件市场与上游 GitHub topic 同步，但插件运行时是 UWP 专用的 AppContainer 安全实现。", 11.5, p.muted));
         upStack.Children().Append(upLines);
         page.Children().Append(MakeSettingsCard(p, upStack));
         return page;

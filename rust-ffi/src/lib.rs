@@ -1431,9 +1431,9 @@ mod builtin_decode_tests {
     use std::io::Write;
 
     const RED_AVIF: &[u8] =
-        include_bytes!("../../Asako-View-1.14.0/crates/asakoview-image/src/fixtures/red.avif");
+        include_bytes!("../../Asako-View-1.15.0/crates/asakoview-image/src/fixtures/red.avif");
     const RED_JXL: &[u8] =
-        include_bytes!("../../Asako-View-1.14.0/crates/asakoview-image/src/fixtures/red.jxl");
+        include_bytes!("../../Asako-View-1.15.0/crates/asakoview-image/src/fixtures/red.jxl");
 
     fn assert_red_16x8(bytes: &[u8]) {
         let (bgra, width, height) = decode_preview_bgra_impl(bytes, 64).unwrap();

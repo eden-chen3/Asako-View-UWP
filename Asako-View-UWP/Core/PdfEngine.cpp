@@ -17,12 +17,94 @@ namespace asako
         float height;
     };
 
+    struct FsRectF
+    {
+        float left;
+        float top;
+        float right;
+        float bottom;
+    };
+
+    struct FsQuadPointsF
+    {
+        float x1;
+        float y1;
+        float x2;
+        float y2;
+        float x3;
+        float y3;
+        float x4;
+        float y4;
+    };
+
     namespace
     {
         constexpr int kFPDFBitmap_BGRA = 4;
         constexpr int kFPDF_ANNOT = 0x01;
         constexpr int kFPDF_LCD_TEXT = 0x02;
         constexpr const wchar_t* kKeyPdfBackendPref = L"PdfBackendPref";
+        constexpr unsigned long kPdfActionGoTo = 1;
+        constexpr unsigned long kPdfActionUri = 3;
+
+        // Mirrors asakoview_core::safe_link_uri: only http/https/mailto with a
+        // plausible target, and no whitespace, control or bidi-override bytes.
+        bool PdfSafeLinkUri(std::string_view utf8, std::wstring& out)
+        {
+            if (utf8.empty() || utf8.size() > 16383 ||
+                utf8.find('\0') != std::string_view::npos)
+            {
+                return false;
+            }
+            const int need = MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+            if (need <= 0) return false;
+            std::wstring uri(static_cast<size_t>(need), L'\0');
+            if (MultiByteToWideChar(
+                    CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()),
+                    uri.data(), need) != need)
+            {
+                return false;
+            }
+            for (wchar_t c : uri)
+            {
+                const bool space =
+                    c == 0x00A0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+                    c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F ||
+                    c == 0x3000 || c == 0xFEFF;
+                const bool control = c < 0x20 || (c >= 0x7F && c <= 0x9F);
+                const bool bidi = (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+                if (space || control || bidi || c == L'\\' || c == L'"' || c == L'<' || c == L'>')
+                {
+                    return false;
+                }
+            }
+            const size_t colon = uri.find(L':');
+            if (colon == std::wstring::npos || colon == 0) return false;
+            std::wstring scheme = uri.substr(0, colon);
+            for (wchar_t& c : scheme) c = static_cast<wchar_t>(std::towlower(c));
+            const std::wstring_view rest(uri.data() + colon + 1, uri.size() - colon - 1);
+            if (scheme == L"mailto")
+            {
+                if (rest.empty() || rest.front() == L'/') return false;
+            }
+            else if (scheme == L"http" || scheme == L"https")
+            {
+                if (rest.size() < 2 || rest[0] != L'/' || rest[1] != L'/') return false;
+                const std::wstring_view tail = rest.substr(2);
+                const size_t end = tail.find_first_of(L"/?#");
+                const std::wstring_view host = tail.substr(0, end);
+                if (host.empty() || host.find(L'@') != std::wstring_view::npos || host.front() == L':')
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
+            out = std::move(uri);
+            return true;
+        }
 
         PdfRenderedBitmap RotateBgraQuarter(const std::vector<uint8_t>& src, int w, int h, int quarter)
         {
@@ -235,6 +317,17 @@ namespace asako
         fnTextCountChars = reinterpret_cast<FnTextCountChars>(loadProc("FPDFText_CountChars"));
         fnTextGetUnicode = reinterpret_cast<FnTextGetUnicode>(loadProc("FPDFText_GetUnicode"));
         fnTextGetCharBox = reinterpret_cast<FnTextGetCharBox>(loadProc("FPDFText_GetCharBox"));
+        fnPageGetRotation = reinterpret_cast<FnPageGetRotation>(loadProc("FPDFPage_GetRotation"));
+        fnPageGetCropBox = reinterpret_cast<FnPageGetCropBox>(loadProc("FPDFPage_GetCropBox"));
+        fnLinkEnumerate = reinterpret_cast<FnLinkEnumerate>(loadProc("FPDFLink_Enumerate"));
+        fnLinkCountQuadPoints = reinterpret_cast<FnLinkCountQuadPoints>(loadProc("FPDFLink_CountQuadPoints"));
+        fnLinkGetQuadPoints = reinterpret_cast<FnLinkGetQuadPoints>(loadProc("FPDFLink_GetQuadPoints"));
+        fnLinkGetAnnotRect = reinterpret_cast<FnLinkGetAnnotRect>(loadProc("FPDFLink_GetAnnotRect"));
+        fnLinkGetDest = reinterpret_cast<FnLinkGetDest>(loadProc("FPDFLink_GetDest"));
+        fnLinkGetAction = reinterpret_cast<FnLinkGetAction>(loadProc("FPDFLink_GetAction"));
+        fnActionGetType = reinterpret_cast<FnActionGetType>(loadProc("FPDFAction_GetType"));
+        fnActionGetDest = reinterpret_cast<FnActionGetDest>(loadProc("FPDFAction_GetDest"));
+        fnActionGetUriPath = reinterpret_cast<FnActionGetUriPath>(loadProc("FPDFAction_GetURIPath"));
 
         if (!fnInit || !fnDestroy || !fnLoadMem64 || !fnCloseDoc || !fnGetPageCount ||
             !fnLoadPage || !fnClosePage || !fnBitmapCreateEx || !fnBitmapDestroy ||
@@ -561,6 +654,43 @@ namespace asako
         return result;
     }
 
+    PdfEngine::PageGeometry PdfEngine::ReadPageGeometry(void* page)
+    {
+        PageGeometry g{};
+        if (!page) return g;
+        if (fnPageGetRotation) g.intrinsicRotation = fnPageGetRotation(page) & 3;
+        const double pw = fnGetPageWidth ? fnGetPageWidth(page) : 0.0;
+        const double ph = fnGetPageHeight ? fnGetPageHeight(page) : 0.0;
+        float left = 0, bottom = 0, right = 0, top = 0;
+        if (fnPageGetCropBox &&
+            fnPageGetCropBox(page, &left, &bottom, &right, &top) &&
+            right > left && top > bottom)
+        {
+            g.cropLeft = left;
+            g.cropBottom = bottom;
+            g.cropWidth = right - left;
+            g.cropHeight = top - bottom;
+        }
+        else
+        {
+            // No explicit crop box: the full page is the crop. PDFium already
+            // reports page dimensions after intrinsic rotation.
+            if (g.intrinsicRotation & 1)
+            {
+                g.cropWidth = static_cast<float>(ph);
+                g.cropHeight = static_cast<float>(pw);
+            }
+            else
+            {
+                g.cropWidth = static_cast<float>(pw);
+                g.cropHeight = static_cast<float>(ph);
+            }
+        }
+        g.rotatedWidth = (g.intrinsicRotation & 1) ? g.cropHeight : g.cropWidth;
+        g.rotatedHeight = (g.intrinsicRotation & 1) ? g.cropWidth : g.cropHeight;
+        return g;
+    }
+
     PdfTextPage PdfEngine::GetPageText(uint64_t docId, int pageIndex)
     {
         PdfTextPage result{};
@@ -574,6 +704,12 @@ namespace asako
         if (!page) return result;
         result.widthPt = static_cast<float>(fnGetPageWidth ? fnGetPageWidth(page) : 0.0);
         result.heightPt = static_cast<float>(fnGetPageHeight ? fnGetPageHeight(page) : 0.0);
+        const PageGeometry geometry = ReadPageGeometry(page);
+        result.cropLeft = geometry.cropLeft;
+        result.cropBottom = geometry.cropBottom;
+        result.cropWidth = geometry.cropWidth;
+        result.cropHeight = geometry.cropHeight;
+        result.intrinsicRotation = geometry.intrinsicRotation;
         void* textPage = fnTextLoadPage(page);
         if (textPage)
         {
@@ -598,6 +734,143 @@ namespace asako
                 }
             }
             fnTextClosePage(textPage);
+        }
+        fnClosePage(page);
+        return result;
+    }
+
+    std::vector<PdfPageLink> PdfEngine::GetPageLinks(uint64_t docId, int pageIndex)
+    {
+        std::vector<PdfPageLink> result;
+        std::lock_guard lock(m_mutex);
+        auto it = m_docs.find(docId);
+        if (it == m_docs.end() || !it->second->handle) return result;
+        if (!fnLoadPage || !fnClosePage || !fnLinkEnumerate || !fnLinkGetAnnotRect) return result;
+
+        void* doc = it->second->handle;
+        void* page = fnLoadPage(doc, pageIndex);
+        if (!page) return result;
+        const PageGeometry g = ReadPageGeometry(page);
+        if (!(g.cropWidth > 0) || !(g.cropHeight > 0) ||
+            !(g.rotatedWidth > 0) || !(g.rotatedHeight > 0))
+        {
+            fnClosePage(page);
+            return result;
+        }
+        const int pageCount = fnGetPageCount ? fnGetPageCount(doc) : 0;
+
+        // Convert a raw PDF rectangle (points, bottom-left origin) into the
+        // cropped, intrinsic-rotated page space used for display.
+        auto addRect = [&](PdfPageLink& item, float xa, float xb, float ya, float yb)
+        {
+            if (!std::isfinite(xa) || !std::isfinite(xb) ||
+                !std::isfinite(ya) || !std::isfinite(yb))
+            {
+                return;
+            }
+            const double minX = std::min(xa, xb);
+            const double maxX = std::max(xa, xb);
+            const double minY = std::min(ya, yb);
+            const double maxY = std::max(ya, yb);
+            if (!(maxX > minX) || !(maxY > minY)) return;
+            const double x = minX - g.cropLeft;
+            const double yTop = (static_cast<double>(g.cropBottom) + g.cropHeight) - maxY;
+            const double w = maxX - minX;
+            const double h = maxY - minY;
+            double rx = x, ry = yTop, rw = w, rh = h;
+            switch (g.intrinsicRotation & 3)
+            {
+            case 1: rx = g.cropHeight - yTop - h; ry = x; rw = h; rh = w; break;
+            case 2: rx = g.cropWidth - x - w; ry = g.cropHeight - yTop - h; rw = w; rh = h; break;
+            case 3: rx = yTop; ry = g.cropWidth - x - w; rw = h; rh = w; break;
+            default: break;
+            }
+            PdfPageLink::Rect rect;
+            rect.left = rx / g.rotatedWidth;
+            rect.top = ry / g.rotatedHeight;
+            rect.right = (rx + rw) / g.rotatedWidth;
+            rect.bottom = (ry + rh) / g.rotatedHeight;
+            if (rect.right > rect.left && rect.bottom > rect.top)
+            {
+                item.rects.push_back(rect);
+            }
+        };
+
+        int pos = 0;
+        void* link = nullptr;
+        while (fnLinkEnumerate(page, &pos, &link) != 0 && link)
+        {
+            PdfPageLink item;
+            if (fnLinkCountQuadPoints && fnLinkGetQuadPoints)
+            {
+                const int quads = fnLinkCountQuadPoints(link);
+                for (int i = 0; i < quads; ++i)
+                {
+                    FsQuadPointsF q{};
+                    if (fnLinkGetQuadPoints(link, i, &q) != 0)
+                    {
+                        const float xs[4] = { q.x1, q.x2, q.x3, q.x4 };
+                        const float ys[4] = { q.y1, q.y2, q.y3, q.y4 };
+                        addRect(item, *std::min_element(xs, xs + 4), *std::max_element(xs, xs + 4),
+                            *std::min_element(ys, ys + 4), *std::max_element(ys, ys + 4));
+                    }
+                }
+            }
+            if (item.rects.empty())
+            {
+                FsRectF r{};
+                if (fnLinkGetAnnotRect(link, &r) != 0)
+                {
+                    addRect(item, r.left, r.right, r.bottom, r.top);
+                }
+            }
+            if (item.rects.empty()) continue;
+
+            bool hasTarget = false;
+            void* dest = fnLinkGetDest ? fnLinkGetDest(doc, link) : nullptr;
+            if (!dest)
+            {
+                void* action = fnLinkGetAction ? fnLinkGetAction(link) : nullptr;
+                if (!action) continue;
+                const unsigned long type = fnActionGetType ? fnActionGetType(action) : 0;
+                if (type == kPdfActionGoTo)
+                {
+                    dest = fnActionGetDest ? fnActionGetDest(doc, action) : nullptr;
+                }
+                else if (type == kPdfActionUri)
+                {
+                    if (!fnActionGetUriPath) continue;
+                    const unsigned long need = fnActionGetUriPath(doc, action, nullptr, 0);
+                    if (need < 2 || need > 16384) continue;
+                    std::vector<char> bytes(static_cast<size_t>(need), '\0');
+                    if (fnActionGetUriPath(doc, action, bytes.data(), need) != need ||
+                        bytes.back() != '\0')
+                    {
+                        continue;
+                    }
+                    std::wstring uri;
+                    if (!PdfSafeLinkUri(
+                            std::string_view(bytes.data(), bytes.size() - 1), uri))
+                    {
+                        continue;
+                    }
+                    item.uri = std::move(uri);
+                    hasTarget = true;
+                }
+                else
+                {
+                    // GoToR/JavaScript/Launch etc. must never be followed.
+                    continue;
+                }
+            }
+            if (!hasTarget)
+            {
+                if (!dest || !fnDestPageIndex) continue;
+                const int target = fnDestPageIndex(doc, dest);
+                if (target < 0 || target >= pageCount) continue;
+                item.targetPage = target;
+            }
+            result.push_back(std::move(item));
         }
         fnClosePage(page);
         return result;

@@ -114,10 +114,14 @@ namespace winrt::Asako_View_UWP::implementation
         s->bottomPageInfoText = nullptr;
         s->bottomPageInput = nullptr;
         s->bottomBarLockButton = nullptr;
+        s->bottomBarFoldButton = nullptr;
         s->bottomBarExpandHandle = nullptr;
+        s->topPagePrevButton = nullptr;
         s->topPageButton = nullptr;
         s->topPageText = nullptr;
         s->topPageInput = nullptr;
+        s->topPageNextButton = nullptr;
+        s->topBarFoldButton = nullptr;
         const auto readingPalette = asako::BuildReadingPalette(m_palette, s->readingPaper);
 
         Grid layout;
@@ -239,7 +243,9 @@ namespace winrt::Asako_View_UWP::implementation
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         s->immersiveTopBars.push_back(toolbar);
         ApplyImmersiveBarsAndOverlays();
@@ -561,7 +567,9 @@ namespace winrt::Asako_View_UWP::implementation
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         s->immersiveTopBars.push_back(toolbar);
         ApplyImmersiveBarsAndOverlays();
@@ -907,6 +915,24 @@ namespace winrt::Asako_View_UWP::implementation
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
         s->hostHidBottomBars = false;
+        if (!s->bottomBarFoldInitialized)
+        {
+            s->bottomBarFolded = asako::AppPreferences::EbookHudFolded();
+            s->bottomBarFoldInitialized = true;
+        }
+        s->readingBottomBar = nullptr;
+        s->bottomPageButton = nullptr;
+        s->bottomPageInfoText = nullptr;
+        s->bottomPageInput = nullptr;
+        s->bottomBarLockButton = nullptr;
+        s->bottomBarFoldButton = nullptr;
+        s->bottomBarExpandHandle = nullptr;
+        s->topPagePrevButton = nullptr;
+        s->topPageButton = nullptr;
+        s->topPageText = nullptr;
+        s->topPageInput = nullptr;
+        s->topPageNextButton = nullptr;
+        s->topBarFoldButton = nullptr;
         const auto readingPalette = asako::BuildReadingPalette(m_palette, s->readingPaper);
         Grid layout;
         RowDefinition r0; r0.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
@@ -1146,6 +1172,7 @@ namespace winrt::Asako_View_UWP::implementation
         bar.Children().Append(prevBtn);
         bar.Children().Append(tocBox);
         bar.Children().Append(nextBtn);
+        bar.Children().Append(BuildTopPageCounter(s));
         bar.Children().Append(paperBtn);
         bar.Children().Append(sep1);
         bar.Children().Append(searchBox);
@@ -1327,10 +1354,12 @@ namespace winrt::Asako_View_UWP::implementation
         });
         rightStack.Children().Append(lockBtn);
         auto bottomFoldBtn = MakeToolbarButton(L"\uE70D", L"", L"收起底栏（鼠标移至底部任意位置可展开）", m_palette);
+        bottomFoldBtn.Visibility(asako::AppPreferences::ShowBottomBarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         bottomFoldBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
             if (auto live = ws.lock()) SetReaderBottomFolded(live, true);
         });
+        s->bottomBarFoldButton = bottomFoldBtn;
         rightStack.Children().Append(bottomFoldBtn);
         bottomGrid.Children().Append(rightStack);
 
@@ -1424,12 +1453,13 @@ namespace winrt::Asako_View_UWP::implementation
         layout.Children().Append(expandHandle);
         s->bottomBarExpandHandle = expandHandle;
 
-        bar.Children().Append(BuildTopPageCounter(s));
         auto immersiveBtn = MakeToolbarButton(L"", L"沉浸", L"沉浸全屏 (Ctrl+Shift+F11)", m_palette);
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
         auto foldBtn = MakeToolbarButton(L"\uE70E", L"", L"收起顶部工具栏（鼠标移至标题栏正下方即可展开）", m_palette);
+        foldBtn.Visibility(asako::AppPreferences::ShowToolbarCollapseButton() ? Visibility::Visible : Visibility::Collapsed);
         foldBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { SetDocumentToolbarFolded(true); });
+        s->topBarFoldButton = foldBtn;
         bar.Children().Append(foldBtn);
         s->immersiveTopBars.push_back(toolbar);
         ApplyImmersiveBarsAndOverlays();

@@ -550,6 +550,46 @@ pub struct CharBox {
 pub struct PageText {
     pub chars: Vec<CharBox>,
 }
+
+/// 原生链接和印刷目录统一使用字框坐标。多行链接保留各段，不能把行间空白也变成热区。
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageLink {
+    pub rects: Vec<TextRect>,
+    pub target: LinkTarget,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkTarget {
+    /// 物理页从零开始；top 是目标纸面自身的纵坐标，尚未应用阅读旋转和缩放。
+    Page {
+        page: usize,
+        top: Option<f64>,
+    },
+    Uri(String),
+    /// 无效或不允许执行的注释仍占据原位置，不能让下面的印刷页码“穿透”它。
+    Inactive,
+}
+
+/// PDF 只向外部处理器交付明确的网络或邮件地址。拒绝控制符、反斜线和双向文字
+/// 覆盖符，避免提示中的可见协议、主机与实际交给系统的字符串不一致。
+pub fn safe_link_uri(uri: &str) -> bool {
+    if uri.chars().any(|c| c.is_whitespace() || c.is_control()
+        || matches!(c, '\\' | '"' | '<' | '>' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+        return false;
+    }
+    let Some((scheme, path)) = uri.split_once(':') else {
+        return false;
+    };
+    if scheme.eq_ignore_ascii_case("mailto") {
+        return !path.is_empty() && !path.starts_with('/');
+    }
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && path.strip_prefix("//").is_some_and(|tail| {
+            let host = tail.split(['/', '?', '#']).next().unwrap_or_default();
+            !host.is_empty() && !host.contains('@') && !host.starts_with(':')
+        })
+}
+
 impl PageText {
     /// 逐字紧框适合命中测试，却不适合直接涂底色。把同一行且水平相邻的字、空格和
     /// 标点归到共同的行高；换行、跨栏、明显反向折返都断开。始终在原页坐标上聚合。
@@ -633,6 +673,26 @@ pub trait DocumentBackend: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_links_require_a_safe_literal_scheme() {
+        assert!(safe_link_uri("HTTPS://example.com/目录"));
+        assert!(safe_link_uri(
+            "mailto:reader@example.com?subject=Hello%20there"
+        ));
+        for value in [
+            "https:///missing-host",
+            "file:///local",
+            "data:text/plain,hello",
+            "javascript:bad",
+            " https://example.com",
+            "https://example.com\0file:test",
+            "https://trusted.example@other.example",
+            "mailto:",
+            "https://example.com/\u{202e}txt",
+        ] {
+            assert!(!safe_link_uri(value), "{value:?}");
+        }
+    }
     #[test]
     fn format_contracts() {
         use DocumentKind::*;

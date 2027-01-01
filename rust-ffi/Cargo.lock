@@ -86,7 +86,7 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "asakoview-core"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "asakoview-image"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "asakoview-office"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "cfb",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "asakoview-text"
-version = "1.14.0"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "asakoview-core",

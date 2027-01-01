@@ -55,7 +55,32 @@ namespace asako
         int pageIndex = 0;
         float widthPt = 0;
         float heightPt = 0;
+        // Page box and intrinsic /Rotate. PDFium text/link rectangles are
+        // returned in raw PDF coordinates; these values map them into the
+        // cropped, intrinsic-rotated page that RenderPage displays.
+        float cropLeft = 0;
+        float cropBottom = 0;
+        float cropWidth = 0;
+        float cropHeight = 0;
+        int intrinsicRotation = 0; // 0=0°, 1=90° CW, 2=180°, 3=270° CW
         std::vector<PdfTextChar> chars;
+    };
+
+    // One clickable /Link annotation. Rectangles are normalized (0..1) to the
+    // cropped, intrinsic-rotated page with a top-left origin, matching the
+    // page orientation produced by FPDF_GetPageWidth/Height and RenderPage.
+    struct PdfPageLink
+    {
+        struct Rect
+        {
+            double left = 0;
+            double top = 0;
+            double right = 0;
+            double bottom = 0;
+        };
+        std::vector<Rect> rects;
+        int targetPage = -1; // 0-based internal page destination, or -1
+        std::wstring uri;    // safe http/https/mailto target, or empty
     };
 
     struct PdfSearchHit
@@ -98,6 +123,8 @@ namespace asako
 
         // Text layer (PDFium backend only; returns empty page on Windows.Data.Pdf fallback).
         PdfTextPage GetPageText(uint64_t docId, int pageIndex);
+        // Native /Link annotations (PDFium backend only; empty on fallback).
+        std::vector<PdfPageLink> GetPageLinks(uint64_t docId, int pageIndex);
         // Pages are scanned off the UI thread; cancel is polled at page
         // boundaries and periodically inside long pages. When cancelled the
         // returned vector may contain partial hits, so callers must re-check
@@ -131,6 +158,18 @@ namespace asako
         };
 
         void CollectBookmarks(void* docHandle, void* parentBookmark, int depth, std::vector<PdfBookmarkItem>& out, int& guardCount);
+
+        struct PageGeometry
+        {
+            float cropLeft = 0;
+            float cropBottom = 0;
+            float cropWidth = 0;
+            float cropHeight = 0;
+            float rotatedWidth = 0;
+            float rotatedHeight = 0;
+            int intrinsicRotation = 0;
+        };
+        PageGeometry ReadPageGeometry(void* page);
 
         mutable std::mutex m_mutex;
         HMODULE m_module = nullptr;
@@ -169,6 +208,17 @@ namespace asako
         using FnTextCountChars = int(__cdecl*)(void*);
         using FnTextGetUnicode = unsigned int(__cdecl*)(void*, int);
         using FnTextGetCharBox = int(__cdecl*)(void*, int, double*, double*, double*, double*);
+        using FnPageGetRotation = int(__cdecl*)(void*);
+        using FnPageGetCropBox = int(__cdecl*)(void*, float*, float*, float*, float*);
+        using FnLinkEnumerate = int(__cdecl*)(void*, int*, void**);
+        using FnLinkCountQuadPoints = int(__cdecl*)(void*);
+        using FnLinkGetQuadPoints = int(__cdecl*)(void*, int, struct FsQuadPointsF*);
+        using FnLinkGetAnnotRect = int(__cdecl*)(void*, struct FsRectF*);
+        using FnLinkGetDest = void*(__cdecl*)(void*, void*);
+        using FnLinkGetAction = void*(__cdecl*)(void*);
+        using FnActionGetType = unsigned long(__cdecl*)(void*);
+        using FnActionGetDest = void*(__cdecl*)(void*, void*);
+        using FnActionGetUriPath = unsigned long(__cdecl*)(void*, void*, void*, unsigned long);
 
         FnInitLibrary fnInit = nullptr;
         FnDestroyLibrary fnDestroy = nullptr;
@@ -194,5 +244,16 @@ namespace asako
         FnTextCountChars fnTextCountChars = nullptr;
         FnTextGetUnicode fnTextGetUnicode = nullptr;
         FnTextGetCharBox fnTextGetCharBox = nullptr;
+        FnPageGetRotation fnPageGetRotation = nullptr;
+        FnPageGetCropBox fnPageGetCropBox = nullptr;
+        FnLinkEnumerate fnLinkEnumerate = nullptr;
+        FnLinkCountQuadPoints fnLinkCountQuadPoints = nullptr;
+        FnLinkGetQuadPoints fnLinkGetQuadPoints = nullptr;
+        FnLinkGetAnnotRect fnLinkGetAnnotRect = nullptr;
+        FnLinkGetDest fnLinkGetDest = nullptr;
+        FnLinkGetAction fnLinkGetAction = nullptr;
+        FnActionGetType fnActionGetType = nullptr;
+        FnActionGetDest fnActionGetDest = nullptr;
+        FnActionGetUriPath fnActionGetUriPath = nullptr;
     };
 }

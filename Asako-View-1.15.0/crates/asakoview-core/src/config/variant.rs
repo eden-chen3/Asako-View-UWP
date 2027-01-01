@@ -556,6 +556,21 @@ impl Workspace {
             self.prefs.pdf_hud_pinned = ordinary.pdf_hud_pinned;
             self.prefs.ebook_hud_pinned = ordinary.ebook_hud_pinned;
             self.prefs.show_toolbar_page_counter = ordinary.show_toolbar_page_counter;
+            // 旧全量工作区没有按钮与面板记忆。先继承母版再差分，不能把缺键当成显式选择。
+            self.prefs.show_toolbar_collapse_button = ordinary.show_toolbar_collapse_button;
+            self.prefs.show_hud_collapse_button = ordinary.show_hud_collapse_button;
+            self.prefs.markdown_format_folded = ordinary.markdown_format_folded;
+            self.prefs.toolbar_folded = ordinary.toolbar_folded;
+            self.prefs.pdf_hud_folded = ordinary.pdf_hud_folded;
+            self.prefs.ebook_hud_folded = ordinary.ebook_hud_folded;
+            self.prefs.sidebar_open = ordinary.sidebar_open;
+            self.prefs.sidebar_panel = ordinary.sidebar_panel;
+            self.prefs.presentation_notes_open = ordinary.presentation_notes_open;
+            self.prefs.pictures.classic_bar_folded = ordinary.pictures.classic_bar_folded;
+            self.prefs.pictures.filmstrip_open = ordinary.pictures.filmstrip_open;
+            self.prefs.pictures.layers_open = ordinary.pictures.layers_open;
+            self.prefs.pictures.editor_sidebar_folded = ordinary.pictures.editor_sidebar_folded;
+            self.prefs.pictures.batch_sidebar_folded = ordinary.pictures.batch_sidebar_folded;
             if self.legacy_missing_auto_hud {
                 self.prefs.show_hud_on_page_change = ordinary.show_hud_on_page_change;
             }
