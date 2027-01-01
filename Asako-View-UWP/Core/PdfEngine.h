@@ -80,6 +80,10 @@ namespace asako
         bool IsLoaded() const { return m_loaded; }
         PdfBackend ActiveBackend() const;
         PdfBackend GetDocumentBackend(uint64_t docId) const;
+        // 1.14 optional PDFium component: uninstall is only safe once no
+        // open document is still backed by the PDFium module.
+        bool HasOpenPdfiumDocuments() const;
+        void UnloadPdfiumForComponentRemoval();
         winrt::hstring BackendLabel() const;
         winrt::hstring DocumentBackendLabel(uint64_t docId) const;
         winrt::hstring StatusText() const;
@@ -139,7 +143,8 @@ namespace asako
         uint64_t m_nextId = 1;
         std::unordered_map<uint64_t, std::unique_ptr<DocSlot>> m_docs;
 
-        // Dynamic PDFium function pointers (resolved via LoadPackagedLibrary)
+        // Dynamic PDFium function pointers (on-demand component in LocalState,
+        // with a packaged fallback for developer builds)
         using FnInitLibrary = void(__cdecl*)();
         using FnDestroyLibrary = void(__cdecl*)();
         using FnLoadMemDocument64 = void*(__cdecl*)(const void*, size_t, const char*);

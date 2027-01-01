@@ -118,6 +118,20 @@ namespace asako
         static bool ImmersiveBottomBarHover();
         static void SaveImmersiveBottomBarHover(bool value);
 
+        // 1.14 reading HUD and file tree preferences. HUD pinning is shared by
+        // PDF tabs and by all e-book tabs respectively; manual folding remains
+        // per tab. Page turns only wake the HUD when the user opts in.
+        static bool ShowHudOnPageChange();
+        static void SaveShowHudOnPageChange(bool value);
+        static bool PdfHudPinned();
+        static void SavePdfHudPinned(bool value);
+        static bool EbookHudPinned();
+        static void SaveEbookHudPinned(bool value);
+        static bool ShowToolbarPageCounter();
+        static void SaveShowToolbarPageCounter(bool value);
+        static double FileTreeWidth();
+        static void SaveFileTreeWidth(double width);
+
         // UWP can reliably remember the main window size, not its position or
         // maximized/full-screen state (the window is owned by the shell).
         static bool RememberWindowSize();

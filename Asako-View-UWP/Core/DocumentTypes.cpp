@@ -41,7 +41,7 @@ namespace asako
         const auto ext = LowerExt(fileName);
         if (ext == L"pdf")
         {
-            return { DocumentKind::Pdf, true, false, L"PDF 文档", L"asakoview-pdf (当前由内置 PDFium 驱动)" };
+            return { DocumentKind::Pdf, true, false, L"PDF 文档", L"asakoview-pdf（PDFium 按需组件驱动）" };
         }
         if (IsImageExtension(fileName))
         {

@@ -553,6 +553,11 @@ pub struct AppConfig {
     pub extension_overrides: std::collections::BTreeMap<String, String>,
 }
 
+/// 文件树的逻辑像素标尺。磁盘和拖动共用；窄窗临时压缩由视图处理，不回写。
+pub const TREE_WIDTH_DEFAULT: u16 = 268;
+pub const TREE_WIDTH_MIN: u16 = 200;
+pub const TREE_WIDTH_MAX: u16 = 480;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, remote = "Self")]
 pub struct WindowPrefs {
@@ -561,6 +566,8 @@ pub struct WindowPrefs {
     #[serde(flatten)]
     pub state: WorkspaceState,
     pub tabs: TabPrefs,
+    /// 仅文件树（含文件夹主页），其它阅读抽屉不参与此偏好。
+    pub tree_width: u16,
     pub extension_bar: ExtensionBarPolicy,
     pub extension_bar_side: DockSide,
     #[serde(skip_serializing_if = "WorkbenchLayout::is_empty")]
@@ -599,8 +606,16 @@ pub struct WindowPrefs {
     pub show_scrollbar_outline_ticks: bool,
     pub show_selection_bar: bool,
     /// 仅控制翻页唤醒，不改变常显/隐藏策略与手动呼出。
-    #[serde(default = "yes")]
+    #[serde(default)]
     pub show_hud_on_page_change: bool,
+    /// 仅普通窗共用锁定策略。两种电子书引擎共用一把锁，手动收起只在标签内记忆。
+    #[serde(default)]
+    pub pdf_hud_pinned: bool,
+    #[serde(default)]
+    pub ebook_hud_pinned: bool,
+    /// 页数槽是工具栏固定尾键，不属于工作台命令树。
+    #[serde(default = "yes")]
+    pub show_toolbar_page_counter: bool,
     #[serde(default)]
     pub page_layout: PageLayoutMode,
     /// 双页模式下是否将首页（封面）单独作为第一行显示，使后续跨页左右对齐。
@@ -703,6 +718,7 @@ impl Default for WindowPrefs {
             double_click_close: true,
             state: Default::default(),
             tabs: Default::default(),
+            tree_width: TREE_WIDTH_DEFAULT,
             extension_bar: Default::default(),
             extension_bar_side: Default::default(),
             workbench: Default::default(),
@@ -729,7 +745,10 @@ impl Default for WindowPrefs {
             minimap_rail: false,
             show_scrollbar_outline_ticks: false,
             show_selection_bar: true,
-            show_hud_on_page_change: true,
+            show_hud_on_page_change: false,
+            pdf_hud_pinned: false,
+            ebook_hud_pinned: false,
+            show_toolbar_page_counter: true,
             page_layout: Default::default(),
             double_cover_page: true,
             spread_order: Default::default(),
@@ -1415,11 +1434,11 @@ mod tests {
             scroll_ratio: 0.35,
             view_mode: crate::ViewMode::Source,
         });
-        assert!(config.show_hud_on_page_change);
+        assert!(!config.show_hud_on_page_change);
         assert_eq!(config.page_layout, PageLayoutMode::Single);
         assert_eq!(config.spread_order, SpreadOrder::LeftToRight);
         assert_eq!(config.scroll_mode, ScrollMode::Continuous);
-        config.show_hud_on_page_change = false;
+        config.show_hud_on_page_change = true;
         config.page_layout = PageLayoutMode::Double;
         config.spread_order = SpreadOrder::RightToLeft;
         config.scroll_mode = ScrollMode::Paged;

@@ -148,7 +148,6 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::Controls::Image pdfImageLeft{ nullptr };
         Windows::UI::Xaml::Controls::Image pdfImageRight{ nullptr };
         Windows::UI::Xaml::Controls::Border pdfFrameRight{ nullptr };
-        Windows::UI::Xaml::Controls::TextBlock pdfPageInfoText{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock pdfZoomText{ nullptr };
         Windows::UI::Xaml::Controls::ScrollViewer pdfScroller{ nullptr };
         Windows::UI::Xaml::Controls::Canvas pdfOverlayLeft{ nullptr };
@@ -270,13 +269,18 @@ namespace winrt::Asako_View_UWP::implementation
         bool isSourceMode = false;
         bool isDirty = false;
         bool textWebMode = false;
+        bool markdownFormatFolded = false;
         Windows::UI::Xaml::Controls::Border textHostContainer{ nullptr };
         Windows::UI::Xaml::Controls::TextBox textEditorBox{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textEncodingText{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textEolText{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock textLineColText{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock textCountText{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textModeBtnLabel{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textPaperBtnLabel{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textDirtyText{ nullptr };
+        Windows::UI::Xaml::Controls::Border markdownFormatBar{ nullptr };
+        Windows::UI::Xaml::Controls::Button markdownFormatToggleButton{ nullptr };
         Windows::UI::Xaml::Controls::Border textFindBar{ nullptr };
         Windows::UI::Xaml::Controls::TextBox textSearchBox{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock textSearchStatusText{ nullptr };
@@ -333,15 +337,28 @@ namespace winrt::Asako_View_UWP::implementation
         std::vector<uint32_t> ebookPagesBefore;
         uint32_t ebookTotalPages = 0;
         double ebookZoom = 1.0;
-        bool ebookBottomNear = false;
+        // 1.14 reading HUD: PDF and e-book bars float over the content. Pin
+        // preferences persist per reader kind; folding is per tab.
+        bool bottomBarNear = false;
         bool bottomBarFolded = false;
+        bool bottomBarPageHeld = false;
+        bool bottomBarMenuHeld = false;
+        bool bottomBarPulsing = false;
+        uint64_t bottomBarPulseToken = 0;
+        int bottomBarPulsePageKey = -1;
+        Windows::UI::Xaml::Controls::Border readingBottomBar{ nullptr };
+        Windows::UI::Xaml::Controls::Button bottomPageButton{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock bottomPageInfoText{ nullptr };
+        Windows::UI::Xaml::Controls::TextBox bottomPageInput{ nullptr };
+        Windows::UI::Xaml::Controls::Button bottomBarLockButton{ nullptr };
+        Windows::UI::Xaml::Controls::Button bottomBarExpandHandle{ nullptr };
+        Windows::UI::Xaml::Controls::Button topPageButton{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock topPageText{ nullptr };
+        Windows::UI::Xaml::Controls::TextBox topPageInput{ nullptr };
         Windows::UI::Xaml::Controls::ScrollViewer ebookScroller{ nullptr };
-        Windows::UI::Xaml::Controls::TextBlock ebookPageInfoText{ nullptr };
-        Windows::UI::Xaml::Controls::TextBox ebookPageInput{ nullptr };
         Windows::UI::Xaml::Controls::TextBlock ebookZoomText{ nullptr };
         Windows::UI::Xaml::Controls::Border ebookJumpHost{ nullptr };
         Windows::UI::Xaml::Controls::TextBox ebookJumpInput{ nullptr };
-        Windows::UI::Xaml::Controls::Button ebookBottomExpandHandle{ nullptr };
         // 1.13 native ebook annotations (highlight + note), stored per book.
         std::vector<EbookAnnotation> ebookAnnotations;
         std::vector<std::vector<EbookAnnotation>> ebookUndoStack;
@@ -389,6 +406,18 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::Storage::IStorageItem item{ nullptr };
         bool isFolder = false;
         bool loaded = false;
+        std::wstring name;
+        int depth = 0;
+        Windows::UI::Xaml::Controls::TextBlock label{ nullptr };
+    };
+
+    struct TreeSearchRowEntry
+    {
+        Windows::UI::Xaml::Controls::Button openRow{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock name{ nullptr };
+        Windows::UI::Xaml::Controls::TextBlock path{ nullptr };
+        std::wstring fileName;
+        std::wstring parentPath;
     };
 
     struct PluginsDialogState
@@ -542,6 +571,14 @@ namespace winrt::Asako_View_UWP::implementation
         void CreateNewDraftTab(std::wstring const& defaultName, std::wstring const& ext, std::wstring const& initialContent, bool isMd);
         void RefreshTextViewMode(std::shared_ptr<TabSession> const& s);
         void RefreshTextViewPaper(std::shared_ptr<TabSession> const& s);
+        Windows::UI::Xaml::FrameworkElement BuildMarkdownFormatBar(std::shared_ptr<TabSession> const& s);
+        void UpdateMarkdownFormatBarState(std::shared_ptr<TabSession> const& s);
+        void ToggleMarkdownFormatBar(std::shared_ptr<TabSession> const& s, bool folded);
+        void ApplyMarkdownFormat(std::shared_ptr<TabSession> const& s, std::wstring const& action);
+        void UpdateTextEditorStats(std::shared_ptr<TabSession> const& s);
+        bool HandleMarkdownListContinuation(std::shared_ptr<TabSession> const& s,
+            Windows::UI::Xaml::Controls::TextBox const& box,
+            Windows::UI::Xaml::Input::KeyRoutedEventArgs const& e);
         void RunTextSearch(std::shared_ptr<TabSession> const& s, std::wstring const& query, bool jumpFirst);
         void JumpToTextSearchHit(std::shared_ptr<TabSession> const& s, int hitIndex);
         void ClearTextSearch(std::shared_ptr<TabSession> const& s);
@@ -637,8 +674,21 @@ namespace winrt::Asako_View_UWP::implementation
         void CommitEbookPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text);
         void SetEbookZoom(std::shared_ptr<TabSession> const& s, double zoom);
         void RecordEbookZoom(std::shared_ptr<TabSession> const& s);
-        void SetEbookBottomFolded(std::shared_ptr<TabSession> const& s, bool folded);
-        void ApplyEbookBottomFoldState(std::shared_ptr<TabSession> const& s);
+        void SetReaderBottomFolded(std::shared_ptr<TabSession> const& s, bool folded);
+        void ApplyReaderBottomBarState(std::shared_ptr<TabSession> const& s);
+        void ToggleReaderHudPin(std::shared_ptr<TabSession> const& s);
+        void RefreshReaderHudStates();
+        void UpdateReaderHudLockButton(std::shared_ptr<TabSession> const& s);
+        void PulseReaderBottomBar(std::shared_ptr<TabSession> const& s);
+        winrt::fire_and_forget EndReaderBottomBarPulseAsync(std::shared_ptr<TabSession> s, uint64_t token);
+        Windows::UI::Xaml::Controls::StackPanel BuildTopPageCounter(std::shared_ptr<TabSession> const& s);
+        void UpdateTopPageCounter(std::shared_ptr<TabSession> const& s);
+        void RefreshTopPageCounters();
+        void ShowTopPageInput(std::shared_ptr<TabSession> const& s, bool show);
+        void CommitTopPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text);
+        void JumpToPdfPage(std::shared_ptr<TabSession> const& s, int page);
+        void ShowPdfPageInput(std::shared_ptr<TabSession> const& s, bool show);
+        void CommitPdfPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text);
         void WireEbookAnnotations(std::shared_ptr<TabSession> const& s, Windows::UI::Xaml::FrameworkElement const& root);
         void CollectEbookTextBlocks(std::shared_ptr<TabSession> const& s, Windows::UI::Xaml::DependencyObject const& node, int depth);
         void ApplyEbookAnnotations(std::shared_ptr<TabSession> const& s);
@@ -663,7 +713,7 @@ namespace winrt::Asako_View_UWP::implementation
 
         winrt::fire_and_forget PickAndOpenFileAsync();
         winrt::fire_and_forget PickAndOpenFolderAsync();
-        winrt::fire_and_forget OpenFileAsync(Windows::Storage::StorageFile file);
+        winrt::fire_and_forget OpenFileAsync(Windows::Storage::StorageFile file, bool forceNewTab = false);
         winrt::fire_and_forget LoadFolderIntoTreeAsync(Windows::Storage::StorageFolder folder);
         winrt::fire_and_forget ExpandTreeNodeAsync(size_t entryIndex);
         Windows::Foundation::IAsyncAction SearchTreeFolderAsync(
@@ -673,6 +723,13 @@ namespace winrt::Asako_View_UWP::implementation
             uint64_t token);
         winrt::fire_and_forget RunFileTreeSearchAsync(std::wstring query, uint64_t token);
         void AppendTreeSearchResult(Windows::Storage::StorageFile file, std::wstring const& relative, uint64_t token);
+        Windows::UI::Xaml::Controls::StackPanel BuildFileTreeRow(std::wstring const& name, bool isFolder,
+            int depth, Windows::UI::Xaml::Controls::TextBlock& outLabel);
+        void RefreshFileTreeLabels();
+        void ApplySidebarLayout();
+        void InitFileTreeResize();
+        void UpdateSidebarResizeIndicator(bool show);
+        double ComputeSidebarMaxWidth();
         winrt::fire_and_forget RenderPdfSessionAsync(std::shared_ptr<TabSession> s);
         winrt::fire_and_forget LoadImageIntoSessionAsync(std::shared_ptr<TabSession> s, Windows::Storage::StorageFile file);
         winrt::fire_and_forget PopulateSiblingImagesAsync(std::shared_ptr<TabSession> s, Windows::Storage::StorageFile file);
@@ -699,6 +756,10 @@ namespace winrt::Asako_View_UWP::implementation
         Windows::UI::Xaml::FrameworkElement BuildSettingsAboutPage(std::shared_ptr<SettingsDialogState> const& ui);
         Windows::UI::Xaml::FrameworkElement BuildSettingsShortcutsPage(std::shared_ptr<SettingsDialogState> const& ui);
         Windows::UI::Xaml::FrameworkElement BuildSettingsFontPickerPage(std::shared_ptr<SettingsDialogState> const& ui);
+        void StartPdfiumComponentInstall(std::shared_ptr<SettingsDialogState> const& ui);
+        void StartPdfiumComponentUninstall(std::shared_ptr<SettingsDialogState> const& ui);
+        winrt::fire_and_forget InstallPdfiumComponentAsync(std::shared_ptr<SettingsDialogState> ui);
+        winrt::fire_and_forget UninstallPdfiumComponentAsync(std::shared_ptr<SettingsDialogState> ui);
         void ResetSettingsDefaults();
         winrt::fire_and_forget OpenAppDataFolderAsync();
         void ApplyFontRole(asako::FontRole role, std::wstring const& familyName);
@@ -774,8 +835,14 @@ namespace winrt::Asako_View_UWP::implementation
         std::unordered_map<std::wstring, std::wstring> m_pluginViewModes;
 
         bool m_sidebarOpen = false;
+        double m_sidebarWidth = 268.0;
+        bool m_sidebarResizing = false;
+        uint32_t m_sidebarResizePointerId = 0;
+        double m_sidebarResizeStartX = 0.0;
+        double m_sidebarResizeStartWidth = 0.0;
         Windows::Storage::StorageFolder m_rootFolder{ nullptr };
         std::vector<TreeNodeEntry> m_treeEntries;
+        std::vector<TreeSearchRowEntry> m_treeSearchRows;
         uint64_t m_treeSearchToken = 0;
         size_t m_treeSearchResultCount = 0;
 
@@ -808,6 +875,10 @@ namespace winrt::Asako_View_UWP::implementation
         asako::WebFullscreenOwner m_domFullscreen;
         double m_savedTitleBarHeight = 40.0;
         bool m_pluginHostReady = false;
+        bool m_pdfiumComponentBusy = false;
+        std::wstring m_pdfiumComponentBusyLabel;
+        std::wstring m_pdfiumComponentError;
+        std::wstring m_pdfiumComponentNotice;
         bool m_extRailOpen = false;
         bool m_extViewOpen = false;
         double m_extViewWidth = 360.0;

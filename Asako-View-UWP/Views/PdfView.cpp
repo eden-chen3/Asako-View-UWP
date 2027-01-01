@@ -397,6 +397,15 @@ namespace winrt::Asako_View_UWP::implementation
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
         s->hostHidBottomBars = false;
+        s->readingBottomBar = nullptr;
+        s->bottomPageButton = nullptr;
+        s->bottomPageInfoText = nullptr;
+        s->bottomPageInput = nullptr;
+        s->bottomBarLockButton = nullptr;
+        s->bottomBarExpandHandle = nullptr;
+        s->topPageButton = nullptr;
+        s->topPageText = nullptr;
+        s->topPageInput = nullptr;
 
         Grid layout;
         RowDefinition r0; r0.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
@@ -754,6 +763,7 @@ namespace winrt::Asako_View_UWP::implementation
         bar.Children().Append(exportImageBtn);
         bar.Children().Append(exportPagesBtn);
         bar.Children().Append(exportImagePdfBtn);
+        bar.Children().Append(BuildTopPageCounter(s));
         auto immersiveBtn = MakeToolbarButton(L"", L"沉浸", L"沉浸全屏 (Ctrl+Shift+F11)", m_palette);
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
@@ -984,25 +994,155 @@ namespace winrt::Asako_View_UWP::implementation
         Grid::SetRow(scroller, 2);
         layout.Children().Append(scroller);
 
-        // Status Bottom Bar
+        // 1.14 floating reading HUD: page jump, pin and per-tab fold.
         Border bottom;
-        bottom.Background(asako::ThemeManager::Brush(m_palette.chrome));
+        bottom.Background(asako::ThemeManager::Brush(m_palette.elevated));
         bottom.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
-        bottom.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
-        bottom.Padding(ThicknessHelper::FromLengths(14, 5, 14, 5));
+        bottom.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        bottom.CornerRadius(CornerRadiusHelper::FromUniformRadius(12));
+        bottom.Padding(ThicknessHelper::FromLengths(12, 4, 12, 4));
+        bottom.Margin(ThicknessHelper::FromLengths(10, 0, 10, 8));
+        bottom.HorizontalAlignment(HorizontalAlignment::Stretch);
+        bottom.VerticalAlignment(VerticalAlignment::Bottom);
 
+        Grid bottomGrid;
+        ColumnDefinition bc0; bc0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition bc1; bc1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        ColumnDefinition bc2; bc2.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        bottomGrid.ColumnDefinitions().Append(bc0);
+        bottomGrid.ColumnDefinitions().Append(bc1);
+        bottomGrid.ColumnDefinitions().Append(bc2);
+
+        StackPanel centerStack;
+        centerStack.Orientation(Orientation::Horizontal);
+        centerStack.Spacing(6);
+        centerStack.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(centerStack, 1);
+
+        Button pageButton;
+        pageButton.Background(asako::ThemeManager::Brush(Colors::Transparent()));
+        pageButton.BorderThickness(ThicknessHelper::FromUniformLength(0));
+        pageButton.Padding(ThicknessHelper::FromLengths(8, 2, 8, 2));
+        pageButton.MinWidth(0);
         TextBlock pageInfo;
-        pageInfo.FontSize(12);
-        pageInfo.Foreground(asako::ThemeManager::Brush(m_palette.muted));
-        pageInfo.HorizontalAlignment(HorizontalAlignment::Center);
+        pageInfo.FontSize(12.5);
+        pageInfo.Foreground(asako::ThemeManager::Brush(m_palette.ink));
         pageInfo.Text(L"正在准备 PDFium 页面…");
-        s->pdfPageInfoText = pageInfo;
-        bottom.Child(pageInfo);
-        Grid::SetRow(bottom, 3);
+        pageButton.Content(pageInfo);
+        ToolTipService::SetToolTip(pageButton, box_value(L"点击输入页码，滚轮翻页"));
+        pageButton.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) ShowPdfPageInput(live, true);
+        });
+        pageButton.PointerWheelChanged([this, ws](IInspectable const&, PointerRoutedEventArgs const& e)
+        {
+            auto live = ws.lock();
+            if (!live) return;
+            const int delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            if (delta == 0) return;
+            NavigatePdfOffset(live, delta < 0 ? 1 : -1);
+            e.Handled(true);
+        });
+        s->bottomPageInfoText = pageInfo;
+        s->bottomPageButton = pageButton;
+        centerStack.Children().Append(pageButton);
+
+        TextBox pageInput;
+        pageInput.Width(88);
+        pageInput.FontSize(12.5);
+        pageInput.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
+        pageInput.PlaceholderText(L"页码");
+        pageInput.Visibility(Visibility::Collapsed);
+        pageInput.VerticalAlignment(VerticalAlignment::Center);
+        pageInput.KeyDown([this, ws](IInspectable const& sender, KeyRoutedEventArgs const& e)
+        {
+            auto live = ws.lock();
+            auto box = sender.try_as<TextBox>();
+            if (!live || !box) return;
+            if (e.Key() == VirtualKey::Enter)
+            {
+                CommitPdfPageInput(live, std::wstring(box.Text()));
+                e.Handled(true);
+            }
+            else if (e.Key() == VirtualKey::Escape)
+            {
+                ShowPdfPageInput(live, false);
+                e.Handled(true);
+            }
+        });
+        pageInput.LostFocus([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            auto live = ws.lock();
+            if (live && live->bottomPageInput &&
+                live->bottomPageInput.Visibility() == Visibility::Visible)
+            {
+                ShowPdfPageInput(live, false);
+            }
+        });
+        s->bottomPageInput = pageInput;
+        centerStack.Children().Append(pageInput);
+        bottomGrid.Children().Append(centerStack);
+
+        StackPanel rightStack;
+        rightStack.Orientation(Orientation::Horizontal);
+        rightStack.Spacing(2);
+        rightStack.HorizontalAlignment(HorizontalAlignment::Right);
+        rightStack.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(rightStack, 2);
+
+        Button lockBtn = MakeToolbarButton(L"\uE72E", L"", L"", m_palette);
+        s->bottomBarLockButton = lockBtn;
+        UpdateReaderHudLockButton(s);
+        lockBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) ToggleReaderHudPin(live);
+        });
+        rightStack.Children().Append(lockBtn);
+        Button bottomFoldBtn = MakeToolbarButton(L"\uE70D", L"", L"收起底栏（鼠标移至底部任意位置可展开）", m_palette);
+        bottomFoldBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) SetReaderBottomFolded(live, true);
+        });
+        rightStack.Children().Append(bottomFoldBtn);
+        bottomGrid.Children().Append(rightStack);
+
+        bottom.Child(bottomGrid);
+        Grid::SetRow(bottom, 2);
+        Canvas::SetZIndex(bottom, 20);
         layout.Children().Append(bottom);
+        s->readingBottomBar = bottom;
+        s->immersiveBottomBars.push_back(bottom);
+
+        Button expandHandle;
+        expandHandle.Visibility(Visibility::Collapsed);
+        expandHandle.Width(68);
+        expandHandle.Height(26);
+        expandHandle.MinWidth(0);
+        expandHandle.MinHeight(0);
+        expandHandle.Padding(ThicknessHelper::FromUniformLength(0));
+        expandHandle.Background(asako::ThemeManager::Brush(m_palette.elevated));
+        expandHandle.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
+        expandHandle.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        expandHandle.CornerRadius(CornerRadiusHelper::FromUniformRadius(13));
+        expandHandle.HorizontalAlignment(HorizontalAlignment::Center);
+        expandHandle.VerticalAlignment(VerticalAlignment::Bottom);
+        expandHandle.Margin(ThicknessHelper::FromLengths(0, 0, 0, 6));
+        FontIcon expandIcon;
+        expandIcon.Glyph(L"\uE70E");
+        expandIcon.FontSize(15);
+        expandIcon.Foreground(asako::ThemeManager::Brush(m_palette.accent));
+        expandHandle.Content(expandIcon);
+        Canvas::SetZIndex(expandHandle, 29);
+        ToolTipService::SetToolTip(expandHandle, box_value(L"展开底栏"));
+        expandHandle.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) SetReaderBottomFolded(live, false);
+        });
+        Grid::SetRow(expandHandle, 2);
+        layout.Children().Append(expandHandle);
+        s->bottomBarExpandHandle = expandHandle;
 
         s->immersiveTopBars.push_back(toolbar);
-        s->immersiveBottomBars.push_back(bottom);
         ApplyImmersiveBarsAndOverlays();
         return layout;
     }
@@ -1183,17 +1323,31 @@ namespace winrt::Asako_View_UWP::implementation
             else swprintf_s(zb, L"%d%%", pct);
             s->pdfZoomText.Text(zb);
         }
-        if (s->pdfPageInfoText)
+        if (s->bottomPageInfoText)
         {
             std::wstring backendName(asako::PdfEngine::Instance().DocumentBackendLabel(docId));
-            const wchar_t* paperName = paper.name.c_str();
-            wchar_t pb[128]{};
+            wchar_t pb[64]{};
             if (showRight)
-                swprintf_s(pb, L"第 %d–%d / %d 页  ·  %s (%s)", leftPage + 1, rightPage + 1, s->pdfPageCount, backendName.c_str(), paperName);
+                swprintf_s(pb, L"%d–%d / %d", leftPage + 1, rightPage + 1, s->pdfPageCount);
             else
-                swprintf_s(pb, L"第 %d / %d 页  ·  %s (%s)", leftPage + 1, s->pdfPageCount, backendName.c_str(), paperName);
-            s->pdfPageInfoText.Text(pb);
+                swprintf_s(pb, L"%d / %d", leftPage + 1, s->pdfPageCount);
+            s->bottomPageInfoText.Text(pb);
+            if (s->bottomPageButton)
+            {
+                std::wstring tip = L"第 ";
+                tip += showRight
+                    ? (std::to_wstring(leftPage + 1) + L"–" + std::to_wstring(rightPage + 1))
+                    : std::to_wstring(leftPage + 1);
+                tip += L" / " + std::to_wstring(s->pdfPageCount) + L" 页 · " + backendName +
+                    L" (" + paper.name + L") · 点击输入页码，滚轮翻页";
+                ToolTipService::SetToolTip(s->bottomPageButton, box_value(winrt::hstring(tip)));
+            }
         }
+        UpdateTopPageCounter(s);
+        const int pageKey = leftPage;
+        if (s->bottomBarPulsePageKey >= 0 && s->bottomBarPulsePageKey != pageKey)
+            PulseReaderBottomBar(s);
+        s->bottomBarPulsePageKey = pageKey;
     }
 
     winrt::fire_and_forget MainPage::ExportPdfTextAsync(std::shared_ptr<TabSession> s)
@@ -2643,7 +2797,7 @@ namespace winrt::Asako_View_UWP::implementation
         }
         if (asako::PdfEngine::Instance().GetDocumentBackend(s->pdfDocId) != asako::PdfBackend::Pdfium)
         {
-            ShowToast(L"当前为 Windows.Data.Pdf 系统原生后端，不支持文字层划词；可在设置切回 PDFium");
+            ShowToast(L"当前为 Windows.Data.Pdf 系统原生后端，不支持文字层划词；请先在 设置 → 组件 下载安装 PDFium");
             return;
         }
         double w = canvas.ActualWidth();
@@ -3085,7 +3239,7 @@ namespace winrt::Asako_View_UWP::implementation
         if (asako::PdfEngine::Instance().GetDocumentBackend(docId) != asako::PdfBackend::Pdfium)
         {
             if (s->pdfSearchStatusText) s->pdfSearchStatusText.Text(L"系统原生后端不支持文本查找");
-            ShowToast(L"Windows.Data.Pdf 后端无文字层，请切回 PDFium 后重试");
+            ShowToast(L"Windows.Data.Pdf 后端无文字层；请先在 设置 → 组件 下载安装 PDFium 后重新打开此 PDF");
             co_return;
         }
         const uint64_t token = ++s->pdfSearchToken;

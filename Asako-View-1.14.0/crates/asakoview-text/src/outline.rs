@@ -138,13 +138,16 @@ pub struct TextStats {
     /// 中文按单字、其他语言按连续的字母/数字计，标点不计。
     pub words: usize,
 }
+pub(crate) fn is_han(ch: char) -> bool {
+    matches!(ch,'\u{3400}'..='\u{4dbf}'|'\u{4e00}'..='\u{9fff}'|'\u{f900}'..='\u{faff}'|'\u{20000}'..='\u{2fa1f}'|'\u{30000}'..='\u{3347f}')
+}
 pub fn statistics(text: &str) -> TextStats {
     let mut stats = TextStats::default();
     let mut word = false;
     for ch in text.chars() {
         stats.chars += 1;
         stats.non_blank += usize::from(!ch.is_whitespace());
-        let han = matches!(ch,'\u{3400}'..='\u{4dbf}'|'\u{4e00}'..='\u{9fff}'|'\u{f900}'..='\u{faff}'|'\u{20000}'..='\u{2fa1f}'|'\u{30000}'..='\u{3347f}');
+        let han = is_han(ch);
         stats.han += usize::from(han);
         let current = !han && ch.is_alphanumeric();
         stats.words += usize::from(han || current && !word);

@@ -9,10 +9,10 @@ name = "asakoview_ffi"
 crate-type = ["cdylib"]
 
 [dependencies]
-asakoview-core = { path = "../Asako-View-1.13.3/crates/asakoview-core" }
-asakoview-text = { path = "../Asako-View-1.13.3/crates/asakoview-text" }
-asakoview-office = { path = "../Asako-View-1.13.3/crates/asakoview-office" }
-asakoview-image = { path = "../Asako-View-1.13.3/crates/asakoview-image" }
+asakoview-core = { path = "../Asako-View-1.14.0/crates/asakoview-core" }
+asakoview-text = { path = "../Asako-View-1.14.0/crates/asakoview-text" }
+asakoview-office = { path = "../Asako-View-1.14.0/crates/asakoview-office" }
+asakoview-image = { path = "../Asako-View-1.14.0/crates/asakoview-image" }
 anyhow = "1"
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "gif", "ico"] }
@@ -28,6 +28,8 @@ ureq = { version = "3.6", default-features = false, features = ["native-tls-no-d
 cookie_store = { version = "0.22", default-features = false, features = ["serde_json"] }
 base64 = "0.23"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tar = "0.4"
+sha2 = "0.10"
 roxmltree = "0.21"
 url = "2"
 time = { version = "0.3", features = ["formatting"] }

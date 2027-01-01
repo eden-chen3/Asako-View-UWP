@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "PdfEngine.h"
 #include "PdfTextSearch.h"
+#include "Core/PdfiumComponent.h"
 
 using namespace winrt::Windows::Data::Pdf;
 using namespace winrt::Windows::Graphics::Imaging;
@@ -162,12 +163,47 @@ namespace asako
     bool PdfEngine::TryLoadPdfiumLocked()
     {
         if (m_pdfiumReady) return true;
-        if (!m_module) m_module = LoadPackagedLibrary(L"pdfium.dll", 0);
         if (!m_module)
         {
-            DWORD err = GetLastError();
-            m_pdfiumFallbackReason = L"pdfium.dll 不可用 (err=" + std::to_wstring(err) + L")";
-            return false;
+            const std::wstring localDll = PdfiumComponent::DllPath();
+            std::wstring localError;
+            if (!localDll.empty() &&
+                GetFileAttributesW(localDll.c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                m_module = LoadLibraryExW(
+                    localDll.c_str(),
+                    nullptr,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+                if (!m_module)
+                {
+                    const DWORD err = GetLastError();
+                    localError = L"PDFium 按需组件加载失败 (err=" + std::to_wstring(err) + L")";
+                }
+            }
+            if (!m_module)
+            {
+                // Kept only as a developer/upgrade fallback; release packages
+                // no longer contain pdfium.dll.
+                m_module = LoadPackagedLibrary(L"pdfium.dll", 0);
+                if (!m_module)
+                {
+                    const DWORD err = GetLastError();
+                    if (!localError.empty())
+                    {
+                        m_pdfiumFallbackReason = localError;
+                    }
+                    else if (PdfiumComponent::IsInstalled())
+                    {
+                        m_pdfiumFallbackReason = L"PDFium 组件已安装但无法加载 (err=" +
+                            std::to_wstring(err) + L")";
+                    }
+                    else
+                    {
+                        m_pdfiumFallbackReason = L"PDFium 组件未安装（设置 → 组件）";
+                    }
+                    return false;
+                }
+            }
         }
 
         auto loadProc = [this](const char* name) -> FARPROC {
@@ -269,6 +305,52 @@ namespace asako
         return it->second->handle ? PdfBackend::Pdfium : PdfBackend::WinRtPdf;
     }
 
+    bool PdfEngine::HasOpenPdfiumDocuments() const
+    {
+        std::lock_guard lock(m_mutex);
+        for (auto const& [id, slot] : m_docs)
+        {
+            (void)id;
+            if (slot && slot->handle) return true;
+        }
+        return false;
+    }
+
+    void PdfEngine::UnloadPdfiumForComponentRemoval()
+    {
+        std::lock_guard lock(m_mutex);
+        const bool hadPdfiumDocs = [&]()
+        {
+            for (auto const& [id, slot] : m_docs)
+            {
+                (void)id;
+                if (slot && slot->handle) return true;
+            }
+            return false;
+        }();
+        if (hadPdfiumDocs) return;
+        if (m_pdfiumReady && fnDestroy) fnDestroy();
+        m_pdfiumReady = false;
+        if (m_module)
+        {
+            FreeLibrary(m_module);
+            m_module = nullptr;
+        }
+        m_pdfiumFallbackReason = L"PDFium 组件未安装（设置 → 组件）";
+        if (m_pref == PdfBackendPreference::Pdfium)
+        {
+            m_backend = PdfBackend::None;
+            m_loaded = false;
+            m_error = m_pdfiumFallbackReason;
+        }
+        else
+        {
+            m_backend = PdfBackend::WinRtPdf;
+            m_loaded = true;
+            m_error.clear();
+        }
+    }
+
     winrt::hstring PdfEngine::BackendLabel() const
     {
         std::lock_guard lock(m_mutex);
@@ -292,7 +374,7 @@ namespace asako
     {
         std::lock_guard lock(m_mutex);
         if (m_backend == PdfBackend::Pdfium)
-            return L"PDFium 已就绪（LoadPackagedLibrary）";
+            return L"PDFium 已就绪（按需组件）";
         if (m_backend == PdfBackend::WinRtPdf)
         {
             if (m_pref == PdfBackendPreference::WinRtPdf)

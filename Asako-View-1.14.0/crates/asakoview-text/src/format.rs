@@ -295,3 +295,123 @@ fn table(source: &str, r: Range<usize>, rows: usize, columns: usize) -> Option<E
         head: caret,
     })
 }
+
+/// 只沿选区所在的那条块路径向下查找，不解析原文。跨块、跨项目或跨
+/// 不同样式时保守地不点亮对应按钮；反向选区与正向使用相同的半开区间。
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Active {
+    pub heading: Option<u8>,
+    pub list: Option<Format>,
+    pub quote: bool,
+    pub code_block: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub highlight: bool,
+    pub code: bool,
+    pub link: bool,
+}
+impl Active {
+    pub fn at(doc: &crate::MarkdownDoc, r: Range<usize>) -> Self {
+        use crate::BlockKind::*;
+        let mut result = Self::default();
+        let mut blocks = &doc.blocks;
+        loop {
+            let Some(i) = blocks
+                .partition_point(|b| b.source_range.start <= r.start)
+                .checked_sub(1)
+            else {
+                break;
+            };
+            let block = &blocks[i];
+            if block.source_range.end < r.end {
+                break;
+            }
+            let spans = match &block.kind {
+                BlockQuote {
+                    blocks: children, ..
+                } => {
+                    result.quote = true;
+                    blocks = children;
+                    continue;
+                }
+                List { start, items } => {
+                    let Some(k) = items
+                        .partition_point(|item| item.source_range.start <= r.start)
+                        .checked_sub(1)
+                    else {
+                        break;
+                    };
+                    let item = &items[k];
+                    if item.source_range.end < r.end {
+                        break;
+                    }
+                    result.list = Some(if item.task.is_some() {
+                        Format::Task
+                    } else if start.is_some() {
+                        Format::Ordered
+                    } else {
+                        Format::Bullet
+                    });
+                    blocks = &item.blocks;
+                    continue;
+                }
+                Details {
+                    blocks: children, ..
+                }
+                | HtmlGroup { blocks: children }
+                | Footnote {
+                    blocks: children, ..
+                } => {
+                    blocks = children;
+                    continue;
+                }
+                Heading { level, content } => {
+                    result.heading = Some(*level);
+                    content
+                }
+                Paragraph(content) => content,
+                CodeBlock { .. } => {
+                    result.code_block = true;
+                    break;
+                }
+                _ => break,
+            };
+            // 光标落在结束标记前仍属当前样式；有选区时必须整个区间都命中。
+            let i = spans.partition_point(|s| {
+                s.source_range.end < r.start || !r.is_empty() && s.source_range.end == r.start
+            });
+            if let Some(s) = spans
+                .get(i)
+                .filter(|s| s.source_range.start <= r.start && s.source_range.end >= r.end)
+            {
+                result.bold = s.style.bold;
+                result.italic = s.style.italic;
+                result.strike = s.style.strike;
+                result.code = s.style.code;
+                result.highlight = s.style.highlight;
+                result.link = s.style.link.is_some();
+            }
+            break;
+        }
+        result
+    }
+}
+
+#[test]
+fn format_feedback_follows_nested_ranges_without_crossing_mixed_styles() {
+    let source = "## **标题** 文字\n\n> - [x] `code`\n\n```\n- literal\n```";
+    let doc = crate::MarkdownDoc::for_editor(source);
+    let at = |part: &str| {
+        let start = source.find(part).unwrap();
+        Active::at(&doc, start..start + part.len())
+    };
+    assert_eq!(at("标题").heading, Some(2));
+    assert!(at("标题").bold);
+    assert!(!at("标题** 文字").bold);
+    let task = at("code");
+    assert!(task.quote && task.code);
+    assert_eq!(task.list, Some(Format::Task));
+    assert!(at("literal").code_block);
+    assert!(at("标题** 文字\n\n> -").heading.is_none());
+}

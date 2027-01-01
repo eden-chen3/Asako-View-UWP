@@ -170,6 +170,7 @@ pub struct Token {
 pub struct HighlightState {
     until: Option<&'static str>,
     fence: Option<char>,
+    fence_len: u32,
 }
 
 /// 区分 Rust 的字符字面量（`'a'`、`'\n'`、`'\x7f'`、`'\u{...}'`）与生命周期标注（`'a`、`'_`），
@@ -214,6 +215,9 @@ impl HighlightState {
     pub fn line(&mut self, lang: SyntaxLang, line: &str) -> Vec<Token> {
         use SyntaxLang::*;
         use TokenKind as K;
+        if lang == Markdown {
+            return self.markdown(line);
+        }
         let mut tokens: Vec<Token> = vec![];
         let mut pos = 0;
         while pos < line.len() {
@@ -229,8 +233,6 @@ impl HighlightState {
                     s.len()
                 };
                 (K::Comment, n)
-            } else if lang == Markdown {
-                self.markdown(s, pos == 0)
             } else if ch.is_whitespace() {
                 (K::Plain, s.len() - s.trim_start().len())
             } else if (matches!(lang, Python | Toml | Yaml | Shell) && ch == '#')
@@ -335,47 +337,144 @@ impl HighlightState {
         tokens
     }
 
-    fn markdown(&mut self, s: &str, first: bool) -> (TokenKind, usize) {
+    /// 保留原文的字节坐标。行首只读一次容器前缀；链接和代码定界符与内容
+    /// 分开出色，不改变行高，也不需要为源码行构造第二棵 Markdown 树。
+    fn markdown(&mut self, line: &str) -> Vec<Token> {
         use TokenKind::*;
-        let t = s.trim_start();
-        if first && (t.starts_with("```") || t.starts_with("~~~")) {
-            let marker = t.chars().next();
-            if self.fence.is_none() {
-                self.fence = marker;
-            } else if self.fence == marker {
-                self.fence = None;
+        let mut out: Vec<Token> = Vec::new();
+        let mut start = 0;
+        let mut emit = |kind, end| {
+            if end > start {
+                if let Some(last) = out.last_mut().filter(|t| t.kind == kind) {
+                    last.range.end = end;
+                } else {
+                    out.push(Token {
+                        range: start..end,
+                        kind,
+                    });
+                }
+                start = end;
             }
-            return (Markup, s.len());
+        };
+        let mut text = line.trim_start();
+        while let Some(inner) = text.strip_prefix('>') {
+            text = inner.trim_start();
+        }
+        let at = |tail: &str| line.len() - tail.len();
+        if let Some(mark @ ('`' | '~')) = text.chars().next() {
+            let rest = text.trim_start_matches(mark);
+            let n = (text.len() - rest.len()) as u32;
+            if n >= 3
+                && (self.fence.is_none()
+                    || self.fence == Some(mark) && n >= self.fence_len && rest.trim().is_empty())
+            {
+                if self.fence.is_some() {
+                    self.fence = None;
+                    self.fence_len = 0;
+                } else {
+                    self.fence = Some(mark);
+                    self.fence_len = n;
+                }
+                emit(Markup, line.len());
+                return out;
+            }
         }
         if self.fence.is_some() {
-            return (Code, s.len());
+            emit(Code, line.len());
+            return out;
         }
-        if first && t.starts_with('#') {
-            return (Heading, s.len());
-        }
-        if let Some(rest) = s.strip_prefix('`')
-            && let Some(i) = rest.find('`')
+        // 分隔线先于列表匹配，避免把 “- - -” 识别成项目。
+        if let Some(mark @ ('-' | '*' | '_')) = text.chars().next()
+            && text.chars().all(|c| c == mark || c.is_whitespace())
+            && text.matches(mark).count() >= 3
         {
-            return (Code, i + 2);
+            emit(Markup, line.len());
+            return out;
         }
-        if let Some(label) = s.strip_prefix('[')
-            && let Some(i) = label.find(['[', ']'])
-            && let Some(url) = label[i..].strip_prefix("](")
-            && let Some(j) = url.find(['[', ')'])
-            && url.as_bytes()[j] == b')'
-        {
-            return (Link, i + j + 4);
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        let after = if (1..=9).contains(&digits) {
+            text[digits..].strip_prefix(['.', ')'])
+        } else {
+            text.strip_prefix(['-', '*', '+'])
+        };
+        if let Some(rest) = after.filter(|s| s.is_empty() || s.starts_with([' ', '\t'])) {
+            text = rest.trim_start();
+            if ["[ ]", "[x]", "[X]"].iter().any(|m| text.starts_with(m))
+                && (text.len() == 3 || text[3..].starts_with([' ', '\t']))
+            {
+                text = text[3..].trim_start();
+            }
         }
-        let ch = s.chars().next().unwrap();
-        if "*_~=>-+[]!`".contains(ch) {
-            return (Markup, 1);
+        let body = text.trim_start_matches('#');
+        let heading = (1..=6).contains(&(text.len() - body.len()))
+            && (body.is_empty() || body.starts_with([' ', '\t']));
+        if heading {
+            text = body.trim_start();
         }
-        (
-            Plain,
-            s.find(['*', '_', '~', '=', '>', '-', '+', '[', ']', '!', '`'])
-                .unwrap_or(s.len()),
-        )
+        let ordinary = if heading { Heading } else { Plain };
+        emit(Markup, at(text));
+        while !text.is_empty() {
+            let pos = at(text);
+            if text.starts_with('`') {
+                let inner = text.trim_start_matches('`');
+                let n = text.len() - inner.len();
+                emit(Markup, pos + n);
+                if let Some(i) = inner.find(&text[..n]) {
+                    emit(Code, pos + n + i);
+                    emit(Markup, pos + 2 * n + i);
+                    text = &inner[i + n..];
+                } else {
+                    text = inner;
+                }
+            } else if let Some(label) = text.strip_prefix('[')
+                && let Some(i) = label.find(['[', ']'])
+                && let Some(url) = label[i..].strip_prefix("](")
+                && let Some(j) = url.find(['[', ')'])
+                && url.as_bytes()[j] == b')'
+            {
+                emit(Markup, pos + 1);
+                emit(Link, pos + 1 + i);
+                emit(Markup, pos + 4 + i + j);
+                text = &url[j + 1..];
+            } else {
+                let n = text
+                    .find(['*', '_', '~', '=', '[', ']', '!', '`'])
+                    .unwrap_or(text.len());
+                emit(if n == 0 { Markup } else { ordinary }, pos + n.max(1));
+                text = &text[n.max(1)..];
+            }
+        }
+        out
     }
+}
+
+#[test]
+fn markdown_runs_cover_source_and_respect_long_fences() {
+    use TokenKind::*;
+    let mut state = HighlightState::default();
+    for (s, kinds) in [
+        ("## 章", vec![Markup, Heading]),
+        ("> - [x] 已读", vec![Markup, Plain]),
+        ("42. 中文", vec![Markup, Plain]),
+        ("[阅读](url)", vec![Markup, Link, Markup]),
+        ("`行内`", vec![Markup, Code, Markup]),
+        ("- - -", vec![Markup]),
+        ("````rs", vec![Markup]),
+        ("```", vec![Code]),
+        ("# 字面", vec![Code]),
+        ("````", vec![Markup]),
+    ] {
+        let tokens = state.line(SyntaxLang::Markdown, s);
+        assert_eq!(tokens.iter().map(|t| t.kind).collect::<Vec<_>>(), kinds);
+        assert_eq!(
+            tokens
+                .iter()
+                .map(|t| &s[t.range.clone()])
+                .collect::<std::string::String>(),
+            s
+        );
+    }
+    assert_eq!(state, HighlightState::default());
 }
 
 fn is_key(lang: SyntaxLang, tail: &str) -> bool {

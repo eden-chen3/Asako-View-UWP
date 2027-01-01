@@ -2,6 +2,7 @@
 #include "MainPage.xaml.h"
 #include "MainPageShared.h"
 #include "Core/ReadingPalette.h"
+#include "Core/PdfiumComponent.h"
 
 namespace winrt::Asako_View_UWP::implementation
 {
@@ -1164,6 +1165,7 @@ namespace winrt::Asako_View_UWP::implementation
                     if (tab && tab->kind == TabKind::Text && tab->textEditorBox)
                     {
                         tab->textEditorBox.TextWrapping(on ? TextWrapping::Wrap : TextWrapping::NoWrap);
+                        tab->textEditorBox.MaxWidth(on ? 840.0 : 1.0e9);
                     }
                 }
             }));
@@ -1180,6 +1182,17 @@ namespace winrt::Asako_View_UWP::implementation
             {
                 asako::AppPreferences::SaveImmersiveBottomBarHover(on);
             }));
+        AddSettingsRow(readStack, p, L"在顶部工具栏显示 PDF 和电子书页码", L"在顶部工具栏右侧显示实时页数：PDF 物理页/双页、电子书估算页。点击原地输入页码或百分比，滚轮翻页；窄窗自动缩略。",
+            MakeToggle(p, asako::AppPreferences::ShowToolbarPageCounter(), [this](bool on)
+            {
+                asako::AppPreferences::SaveShowToolbarPageCounter(on);
+                RefreshTopPageCounters();
+            }));
+        AddSettingsRow(readStack, p, L"翻页时自动显示底部栏", L"默认关闭：底栏只在鼠标靠近内容底边时浮现，锁定后常驻。开启后，翻页会在底部短暂唤醒底栏；手动收起时不打扰。",
+            MakeToggle(p, asako::AppPreferences::ShowHudOnPageChange(), [](bool on)
+            {
+                asako::AppPreferences::SaveShowHudOnPageChange(on);
+            }));
         page.Children().Append(MakeSettingsCard(p, readStack));
 
         StackPanel ebookStack;
@@ -1187,7 +1200,7 @@ namespace winrt::Asako_View_UWP::implementation
         page.Children().Append(MakeSettingsCard(p, ebookStack));
 
         StackPanel pdfStack;
-        AddSettingsRow(pdfStack, p, L"PDF 渲染引擎", L"新打开文档生效。自动模式优先 PDFium，失败回退系统原生；系统原生兼容 S 模式，但不提供书签目录。",
+        AddSettingsRow(pdfStack, p, L"PDF 渲染引擎", L"新打开文档生效。自动模式优先 PDFium（需先在 设置 → 组件 下载安装），未安装或加载失败时回退系统原生；系统原生兼容 S 模式，但不提供书签目录。",
             MakeSegmentedControl(p, { L"自动", L"仅 PDFium", L"系统原生" }, { true, true, true }, static_cast<int>(asako::PdfEngine::Instance().GetPreference()),
                 [this, ui](int index)
                 {
@@ -1888,6 +1901,117 @@ namespace winrt::Asako_View_UWP::implementation
         return page;
     }
 
+    void MainPage::StartPdfiumComponentInstall(std::shared_ptr<SettingsDialogState> const& ui)
+    {
+        if (m_pdfiumComponentBusy) return;
+        m_pdfiumComponentBusy = true;
+        m_pdfiumComponentBusyLabel = L"正在下载、校验并安装 PDFium…";
+        m_pdfiumComponentError.clear();
+        m_pdfiumComponentNotice.clear();
+        RebuildSettingsContent(ui);
+        InstallPdfiumComponentAsync(ui);
+    }
+
+    void MainPage::StartPdfiumComponentUninstall(std::shared_ptr<SettingsDialogState> const& ui)
+    {
+        if (m_pdfiumComponentBusy) return;
+        if (!asako::PdfiumComponent::IsInstalled())
+        {
+            m_pdfiumComponentError = L"PDFium 组件当前未安装";
+            m_pdfiumComponentNotice.clear();
+            RebuildSettingsContent(ui);
+            return;
+        }
+        if (asako::PdfEngine::Instance().HasOpenPdfiumDocuments())
+        {
+            m_pdfiumComponentError = L"请先关闭正在使用 PDFium 的 PDF 或演示文稿标签页，再卸载组件";
+            m_pdfiumComponentNotice.clear();
+            RebuildSettingsContent(ui);
+            ShowToast(hstring(m_pdfiumComponentError));
+            return;
+        }
+        m_pdfiumComponentBusy = true;
+        m_pdfiumComponentBusyLabel = L"正在卸载 PDFium 组件…";
+        m_pdfiumComponentError.clear();
+        m_pdfiumComponentNotice.clear();
+        RebuildSettingsContent(ui);
+        UninstallPdfiumComponentAsync(ui);
+    }
+
+    winrt::fire_and_forget MainPage::InstallPdfiumComponentAsync(std::shared_ptr<SettingsDialogState> ui)
+    {
+        auto lifetime = get_strong();
+        auto dispatcher = Dispatcher();
+        const std::string rootUtf8 = WideToUtf8Str(asako::PdfiumComponent::ComponentsRootPath());
+        co_await winrt::resume_background();
+        const auto result = asako::RustFfi::Instance().InstallPdfiumComponent(rootUtf8);
+        co_await winrt::resume_foreground(dispatcher);
+        m_pdfiumComponentBusy = false;
+        m_pdfiumComponentBusyLabel.clear();
+        if (result.first && asako::PdfiumComponent::IsInstalled())
+        {
+            asako::PdfEngine::Instance().SetPreference(asako::PdfEngine::Instance().GetPreference());
+            const auto pref = asako::PdfEngine::Instance().GetPreference();
+            if (pref != asako::PdfBackendPreference::WinRtPdf &&
+                asako::PdfEngine::Instance().ActiveBackend() != asako::PdfBackend::Pdfium)
+            {
+                m_pdfiumComponentNotice.clear();
+                m_pdfiumComponentError = L"组件已下载，但 PDFium 未能加载：" +
+                    std::wstring(asako::PdfEngine::Instance().StatusText());
+                ShowToast(hstring(m_pdfiumComponentError));
+            }
+            else
+            {
+                m_pdfiumComponentError.clear();
+                m_pdfiumComponentNotice = L"PDFium " + asako::PdfiumComponent::ExpectedVersion() + L" 已安装；";
+                if (pref == asako::PdfBackendPreference::WinRtPdf)
+                    m_pdfiumComponentNotice += L"当前“PDF 渲染引擎”选择的是系统原生后端，切换为自动/仅 PDFium 后生效。";
+                else
+                    m_pdfiumComponentNotice += L"新打开的 PDF 将使用该组件。";
+                ShowToast(L"PDFium 组件已安装");
+            }
+        }
+        else
+        {
+            m_pdfiumComponentNotice.clear();
+            m_pdfiumComponentError = result.second.empty()
+                ? L"PDFium 组件安装失败"
+                : Utf8ToWideStr(result.second);
+            ShowToast(hstring(L"PDFium 安装失败：" + m_pdfiumComponentError));
+        }
+        if (ui && !ui->closed) RebuildSettingsContent(ui);
+    }
+
+    winrt::fire_and_forget MainPage::UninstallPdfiumComponentAsync(std::shared_ptr<SettingsDialogState> ui)
+    {
+        auto lifetime = get_strong();
+        auto dispatcher = Dispatcher();
+        const std::string rootUtf8 = WideToUtf8Str(asako::PdfiumComponent::ComponentsRootPath());
+        asako::PdfEngine::Instance().UnloadPdfiumForComponentRemoval();
+        co_await winrt::resume_background();
+        const auto result = asako::RustFfi::Instance().UninstallPdfiumComponent(rootUtf8);
+        co_await winrt::resume_foreground(dispatcher);
+        m_pdfiumComponentBusy = false;
+        m_pdfiumComponentBusyLabel.clear();
+        if (result.first && !asako::PdfiumComponent::IsInstalled())
+        {
+            m_pdfiumComponentError.clear();
+            m_pdfiumComponentNotice = L"PDFium 组件已卸载；后续新打开的 PDF 将按当前后端策略回退到 Windows.Data.Pdf（系统原生）。";
+            asako::PdfEngine::Instance().SetPreference(asako::PdfEngine::Instance().GetPreference());
+            ShowToast(L"PDFium 组件已卸载");
+        }
+        else
+        {
+            m_pdfiumComponentNotice.clear();
+            m_pdfiumComponentError = result.first
+                ? L"卸载后仍检测到 PDFium 组件文件"
+                : (result.second.empty() ? L"PDFium 组件卸载失败" : Utf8ToWideStr(result.second));
+            asako::PdfEngine::Instance().SetPreference(asako::PdfEngine::Instance().GetPreference());
+            ShowToast(hstring(L"PDFium 卸载失败：" + m_pdfiumComponentError));
+        }
+        if (ui && !ui->closed) RebuildSettingsContent(ui);
+    }
+
     FrameworkElement MainPage::BuildSettingsComponentsPage(std::shared_ptr<SettingsDialogState> const& ui)
     {
         const auto p = m_palette;
@@ -1896,6 +2020,10 @@ namespace winrt::Asako_View_UWP::implementation
 
         std::wstring pdfStatus(asako::PdfEngine::Instance().StatusText());
         std::wstring rustStatus(asako::RustFfi::Instance().StatusText());
+        const bool pdfiumInstalled = asako::PdfiumComponent::IsInstalled();
+        const std::wstring pdfiumComponentLine = pdfiumInstalled
+            ? (L"已安装 · v" + asako::PdfiumComponent::ExpectedVersion())
+            : L"未安装（设置 → 组件）";
         std::wstring fontLine = L"DirectWrite 字体库：已索引 " + std::to_wstring(ui->fontCount) + L" 个系统字体族。";
         std::wstring pluginLine = L"UWP 插件目录：" + ui->pluginPath + L"（" + std::to_wstring(ui->pluginCount) + L" 项）";
 
@@ -1905,11 +2033,13 @@ namespace winrt::Asako_View_UWP::implementation
         lines.Spacing(4);
         lines.Margin(ThicknessHelper::FromLengths(0, 4, 0, 0));
         lines.Children().Append(MakeSettingsText(L"• PDFium：" + pdfStatus, 11.5, p.muted));
+        lines.Children().Append(MakeSettingsText(L"• PDFium 组件：" + pdfiumComponentLine, 11.5, p.muted));
         lines.Children().Append(MakeSettingsText(L"• Rust 核心 FFI：" + rustStatus, 11.5, p.muted));
         lines.Children().Append(MakeSettingsText(L"• " + fontLine, 11.5, p.muted));
         lines.Children().Append(MakeSettingsText(L"• " + pluginLine, 11.5, p.muted));
         diagStack.Children().Append(lines);
-        std::wstring diagText = L"AsakoView UWP 运行时诊断\nPDFium：" + pdfStatus + L"\nRust FFI：" + rustStatus + L"\n" + fontLine + L"\n" + pluginLine;
+        std::wstring diagText = L"AsakoView UWP 运行时诊断\nPDFium：" + pdfStatus +
+            L"\nPDFium 组件：" + pdfiumComponentLine + L"\nRust FFI：" + rustStatus + L"\n" + fontLine + L"\n" + pluginLine;
         diagStack.Children().Append(MakeSettingsDivider(p));
         diagStack.Children().Append(MakeSettingsLinkButton(p, L"复制诊断信息", [this, diagText]()
         {
@@ -1927,13 +2057,73 @@ namespace winrt::Asako_View_UWP::implementation
         }));
         page.Children().Append(MakeSettingsCard(p, diagStack));
 
+        StackPanel pdfiumStack;
+        pdfiumStack.Children().Append(MakeSettingsHeading(p, L"PDF 渲染组件"));
+        const bool pdfiumHasDocs = asako::PdfEngine::Instance().HasOpenPdfiumDocuments();
+        StackPanel pdfiumControls;
+        pdfiumControls.Orientation(Orientation::Horizontal);
+        pdfiumControls.Spacing(8);
+        pdfiumControls.VerticalAlignment(VerticalAlignment::Center);
+        if (m_pdfiumComponentBusy)
+        {
+            ProgressRing ring;
+            ring.IsActive(true);
+            ring.Width(18);
+            ring.Height(18);
+            ring.VerticalAlignment(VerticalAlignment::Center);
+            pdfiumControls.Children().Append(ring);
+            TextBlock busy;
+            busy.Text(m_pdfiumComponentBusyLabel.empty() ? L"正在处理…" : m_pdfiumComponentBusyLabel);
+            busy.FontSize(12.5);
+            busy.Foreground(asako::ThemeManager::Brush(p.muted));
+            busy.VerticalAlignment(VerticalAlignment::Center);
+            pdfiumControls.Children().Append(busy);
+        }
+        else if (pdfiumInstalled)
+        {
+            pdfiumControls.Children().Append(MakeSettingsPill(p, L"已安装", true));
+            auto uninstallBtn = MakeSettingsDefaultButton(L"卸载组件",
+                [this, ui]() { StartPdfiumComponentUninstall(ui); });
+            uninstallBtn.IsEnabled(!pdfiumHasDocs);
+            ToolTipService::SetToolTip(uninstallBtn, box_value(pdfiumHasDocs
+                ? L"请先关闭正在使用 PDFium 的 PDF / 演示文稿标签页"
+                : L"从应用本地数据目录删除 PDFium 组件"));
+            pdfiumControls.Children().Append(uninstallBtn);
+        }
+        else
+        {
+            pdfiumControls.Children().Append(MakeSettingsPill(p, L"未安装"));
+            auto installBtn = MakeSettingsPrimaryButton(p, L"下载并安装",
+                [this, ui]() { StartPdfiumComponentInstall(ui); });
+            pdfiumControls.Children().Append(installBtn);
+        }
+        pdfiumControls.Children().Append(MakeSettingsLinkButton(p, L"打开来源页",
+            [this]() { OpenPluginExternalUrlAsync(asako::PdfiumComponent::SourcePageUrl()); }));
+        pdfiumStack.Children().Append(MakeSettingsRow(p,
+            L"PDFium x64 · v" + asako::PdfiumComponent::ExpectedVersion(),
+            pdfiumInstalled
+                ? L"已安装到应用本地数据目录 components\\pdfium；卸载后新打开的 PDF 回退到 Windows.Data.Pdf（无文字层与书签）。正在使用 PDFium 的标签页关闭后才能卸载。"
+                : L"不随应用包分发。安装时自动选择下载线路，下载约 4.0 MiB 压缩包，校验压缩包与 pdfium.dll 的 SHA-256 后解压二进制和许可证；系统 PDF 后端始终可用。",
+            pdfiumControls));
+        if (!m_pdfiumComponentError.empty())
+        {
+            AddSettingsNote(pdfiumStack, p, L"上次操作失败：" + m_pdfiumComponentError);
+        }
+        else if (!m_pdfiumComponentNotice.empty())
+        {
+            AddSettingsNote(pdfiumStack, p, L"提示：" + m_pdfiumComponentNotice);
+        }
+        AddSettingsNote(pdfiumStack, p,
+            L"来源：bblanchon/pdfium-binaries chromium/8218（与 AsakoView 1.14.0 使用相同版本与 SHA-256）。下载需要网络；安装完成后可在 设置 → 阅读 → PDF 渲染引擎 选择后端。");
+        page.Children().Append(MakeSettingsCard(p, pdfiumStack));
+
         StackPanel compStack;
         compStack.Children().Append(MakeSettingsHeading(p, L"内容与编辑组件"));
         AddSettingsRow(compStack, p, L"电子书引擎", L"内置原生 Rust 引擎（无需 Calibre）：EPUB / KEPUB / FB2 / CBZ / MOBI / AZW / AZW3 / PRC。", MakeSettingsPill(p, L"已就绪"));
         AddSettingsRow(compStack, p, L"演示文稿", L"PPTX / PPT 等经 Rust Office 引擎离线排版为 PDF 副本；复杂旧版版式可能降级。", MakeSettingsPill(p, L"内置引擎"));
         AddSettingsRow(compStack, p, L"表格与图片编辑器", L"离线 WebView2 编辑器：CSV / TSV / XLSX 表格编辑，图片画笔/图形/橡皮擦/文字，以及矩形/椭圆/套索/多边形选区的移动、填充、复制、取消与删除、裁至选区、裁剪、90°/自由角度旋转、水平/垂直翻转、区域与画笔式马赛克/高斯模糊、亮度/对比度/饱和度/色相/色温调色、像素擦除和边框；图片导出支持 PNG/JPEG/WebP/TIFF/BMP/GIF/ICO 副本及单页纯图片 PDF，表格写回经校验。", MakeSettingsPill(p, L"WebView2", true));
         AddSettingsRow(compStack, p, L"扩展视图协议", L"标签页扩展可接收 view_controls 与 tab_style 能力：通过 view_bars 收起或展开宿主标签栏、view_fullscreen / exit_fullscreen 同步 DOM 全屏，并通过 setTabStyle / tab_style 动态更新标题、图标、徽标、状态点与强调/底色；侧栏扩展保持原行为。", MakeSettingsPill(p, L"1.12 协议", true));
-        AddSettingsRow(compStack, p, L"图像解码", L"常见位图优先由 XAML / WIC 解码，失败时回退到 asakoview-image 1.12.0；HEIC / AVIF / JPEG XL、HIF、PAM、farbfeld、MPO/JIF 与更多 RAW 变体等由 Rust 内建解码或受控 WIC 回退处理，WebP / EXR / JP2 等亦同；图集同样回退 Rust 引擎。", MakeSettingsPill(p, L"WIC + Rust"));
+        AddSettingsRow(compStack, p, L"图像解码", L"常见位图优先由 XAML / WIC 解码，失败时回退到 asakoview-image 1.14.0；HEIC / AVIF / JPEG XL、HIF、PAM、farbfeld、MPO/JIF 与更多 RAW 变体等由 Rust 内建解码或受控 WIC 回退处理，WebP / EXR / JP2 等亦同；图集同样回退 Rust 引擎。", MakeSettingsPill(p, L"WIC + Rust"));
         AddSettingsRow(compStack, p, L"PSD / PSB 图层", L"在看图器中后台探测图层树；多图层时显示“图层”按钮，切换眼睛后由 Rust 重新合成不超过 4096 px 的预览，含调整层或特殊特效时会标注近似合成。", MakeSettingsPill(p, L"Rust 图层合成", true));
         AddSettingsRow(compStack, p, L"图片格式诊断", L"加载失败时区分 XAML/WIC 与 Rust asakoview-image 两个阶段，提示可选编解码器、空文件、权限、占用、大小或伪装成图片的网页文件，并支持复制已隐藏本地路径的脱敏诊断。", MakeSettingsPill(p, L"分阶段诊断", true));
         page.Children().Append(MakeSettingsCard(p, compStack));
@@ -1949,7 +2139,7 @@ namespace winrt::Asako_View_UWP::implementation
         StackPanel page;
         page.Spacing(12);
 
-        std::wstring version = L"0.1.0.0";
+        std::wstring version = L"0.2.0.0";
         try
         {
             auto v = Windows::ApplicationModel::Package::Current().Id().Version();
@@ -1985,7 +2175,7 @@ namespace winrt::Asako_View_UWP::implementation
         appName.FontWeight(SemiboldWeight());
         appName.Foreground(asako::ThemeManager::Brush(p.ink));
         TextBlock ver;
-        ver.Text(L"版本 v" + version + L"  ·  上游 AsakoView 1.12.0");
+        ver.Text(L"版本 v" + version + L"  ·  上游 AsakoView 1.14.0");
         ver.FontSize(12);
         ver.TextWrapping(TextWrapping::Wrap);
         ver.Foreground(asako::ThemeManager::Brush(p.muted));
@@ -1995,7 +2185,7 @@ namespace winrt::Asako_View_UWP::implementation
         desc.TextWrapping(TextWrapping::Wrap);
         desc.Foreground(asako::ThemeManager::Brush(p.ink));
         TextBlock meta;
-        meta.Text(L"Rust + WinUI 2 (UWP) + PDFium  ·  Windows x64");
+        meta.Text(L"Rust + WinUI 2 (UWP) · PDFium 按需组件  ·  Windows x64");
         meta.FontSize(11.5);
         meta.TextWrapping(TextWrapping::Wrap);
         meta.Foreground(asako::ThemeManager::Brush(p.muted));
@@ -2015,12 +2205,13 @@ namespace winrt::Asako_View_UWP::implementation
         originalLinks.Children().Append(MakeSettingsLinkButton(p, L"B站空间", [this]() { OpenPluginExternalUrlAsync(L"https://space.bilibili.com/315312"); }));
         originalLinks.Children().Append(MakeSettingsLinkButton(p, L"GitHub 仓库", [this]() { OpenPluginExternalUrlAsync(L"https://github.com/AsaMisogi/Asako-View"); }));
         AddSettingsRow(authorStack, p, L"原作者", L"朝禊ASOGI", originalLinks);
-        StackPanel uwpBlankLinks;
-        uwpBlankLinks.Orientation(Orientation::Horizontal);
-        uwpBlankLinks.Spacing(6);
-        uwpBlankLinks.Children().Append(MakeSettingsMutedPill(p, L"B站链接 · 暂未填写"));
-        uwpBlankLinks.Children().Append(MakeSettingsMutedPill(p, L"GitHub 仓库 · 暂未填写"));
-        AddSettingsRow(authorStack, p, L"UWP 作者", L"毅董梦华Eden Chen", uwpBlankLinks);
+        StackPanel uwpLinks;
+        uwpLinks.Orientation(Orientation::Horizontal);
+        uwpLinks.Spacing(6);
+        uwpLinks.Children().Append(MakeSettingsMutedPill(p, L"B站链接 · 暂未填写"));
+        uwpLinks.Children().Append(MakeSettingsLinkButton(p, L"GitHub 仓库",
+            [this]() { OpenPluginExternalUrlAsync(L"https://github.com/eden-chen3/Asako-View-UWP"); }));
+        AddSettingsRow(authorStack, p, L"UWP 作者", L"毅董梦华Eden Chen", uwpLinks);
         page.Children().Append(MakeSettingsCard(p, authorStack));
 
         StackPanel licStack;
@@ -2028,9 +2219,9 @@ namespace winrt::Asako_View_UWP::implementation
         StackPanel licLines;
         licLines.Spacing(4);
         licLines.Margin(ThicknessHelper::FromLengths(0, 4, 0, 0));
-        licLines.Children().Append(MakeSettingsText(L"AsakoView 1.12.0 — MIT License · Copyright (c) 2026 朝禊ASOGI (AsaMisogi)", 12, p.ink));
-        licLines.Children().Append(MakeSettingsText(L"UWP 版复用上游 1.12.0 的 Rust 核心 crate（core/text/office/image）、图片编辑引擎、插件网络/会话语义与设计系统；上游源码未修改。", 11.5, p.muted));
-        licLines.Children().Append(MakeSettingsText(L"第三方组件包括 PDFium、RaTeX、resvg、rustybuzz、ureq 等；完整许可见上游 LICENSE 与各依赖发行说明。", 11.5, p.muted));
+        licLines.Children().Append(MakeSettingsText(L"AsakoView 1.14.0 — MIT License · Copyright (c) 2026 朝禊ASOGI (AsaMisogi)", 12, p.ink));
+        licLines.Children().Append(MakeSettingsText(L"UWP 版复用上游 1.14.0 的 Rust 核心 crate（core/text/office/image）、图片编辑引擎、插件网络/会话语义与设计系统；上游仅保留构建所需组件。", 11.5, p.muted));
+        licLines.Children().Append(MakeSettingsText(L"第三方组件包括 PDFium（设置 → 组件 按需下载安装，随组件附带许可证声明）、RaTeX、resvg、rustybuzz、ureq 等；完整许可见上游 LICENSE 与各依赖发行说明。", 11.5, p.muted));
         licStack.Children().Append(licLines);
         page.Children().Append(MakeSettingsCard(p, licStack));
 
@@ -2040,7 +2231,7 @@ namespace winrt::Asako_View_UWP::implementation
         upLines.Spacing(4);
         upLines.Margin(ThicknessHelper::FromLengths(0, 4, 0, 0));
         upLines.Children().Append(MakeSettingsText(L"UWP 版目前不内置自动更新或签名校验更新流程；请通过发布渠道或 Visual Studio 重新部署。", 11.5, p.muted));
-        upLines.Children().Append(MakeSettingsText(L"此构建基于 AsakoView 1.12.0 的核心依赖；插件市场与上游 GitHub topic 同步，但插件运行时是 UWP 专用的 AppContainer 安全实现。", 11.5, p.muted));
+        upLines.Children().Append(MakeSettingsText(L"此构建基于 AsakoView 1.14.0 的核心依赖；插件市场与上游 GitHub topic 同步，但插件运行时是 UWP 专用的 AppContainer 安全实现。", 11.5, p.muted));
         upStack.Children().Append(upLines);
         page.Children().Append(MakeSettingsCard(p, upStack));
         return page;

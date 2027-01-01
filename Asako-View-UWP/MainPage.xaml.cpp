@@ -36,6 +36,159 @@ namespace winrt::Asako_View_UWP::implementation
             return FoldForSearch(haystack).find(foldedQuery) != std::wstring::npos;
         }
 
+        // Shared reader jump parser: accepts "12", "12-13" (first page), and
+        // "35%" for estimated e-book / PDF percentage jumps. Returns a 1-based
+        // page number already clamped to the document.
+        bool ParseReaderPageInput(std::wstring const& raw, int total, int& page)
+        {
+            if (total <= 0) return false;
+            std::wstring text;
+            for (wchar_t c : raw)
+            {
+                if (c == L' ' || c == L'\t' || c == L'\r' || c == L'\n' || c == 0x3000) continue;
+                text.push_back(c);
+            }
+            if (text.empty()) return false;
+            const size_t range = text.find_first_of(L"-–—~");
+            if (range != std::wstring::npos) text.resize(range);
+            if (text.empty()) return false;
+            bool percent = false;
+            if (text.back() == L'%')
+            {
+                percent = true;
+                text.pop_back();
+            }
+            if (text.empty()) return false;
+            double value = 0.0;
+            try
+            {
+                size_t used = 0;
+                value = std::stod(text, &used);
+                if (used != text.size()) return false;
+            }
+            catch (...)
+            {
+                return false;
+            }
+            if (!std::isfinite(value) || value < 0.0) return false;
+            int target = 1;
+            if (percent)
+            {
+                value = std::clamp(value, 0.0, 100.0);
+                target = static_cast<int>(std::lround(value / 100.0 * static_cast<double>(total)));
+            }
+            else
+            {
+                target = static_cast<int>(std::llround(value));
+            }
+            page = std::clamp(target, 1, total);
+            return true;
+        }
+
+        double MeasureUiTextWidth(std::wstring const& text, double fontSize)
+        {
+            if (text.empty()) return 0.0;
+            TextBlock probe;
+            probe.FontSize(fontSize);
+            probe.Text(winrt::hstring(text));
+            probe.Measure(Size{ 10000.0f, 1000.0f });
+            return probe.DesiredSize().Width;
+        }
+
+        // Keep the extension and a tail of the stem, then fill from the start.
+        std::wstring MiddleEllipsizeText(std::wstring const& name, double maxWidth, double fontSize)
+        {
+            if (name.empty() || MeasureUiTextWidth(name, fontSize) <= maxWidth) return name;
+            std::wstring stem = name;
+            std::wstring ext;
+            const size_t dot = name.rfind(L'.');
+            if (dot != std::wstring::npos && dot > 0 && name.size() - dot <= 20)
+            {
+                stem = name.substr(0, dot);
+                ext = name.substr(dot);
+            }
+            if (stem.empty())
+            {
+                if (ext.empty()) return L"…";
+                return L"…" + ext;
+            }
+            auto fits = [&](std::wstring const& candidate)
+            {
+                return MeasureUiTextWidth(candidate, fontSize) <= maxWidth;
+            };
+            size_t suffixLen = 0;
+            for (size_t len = stem.size(); len > 0; --len)
+            {
+                if (fits(L"…" + stem.substr(stem.size() - len) + ext))
+                {
+                    suffixLen = len;
+                    break;
+                }
+            }
+            if (suffixLen == 0)
+            {
+                return ext.empty() ? L"…" : L"…" + ext;
+            }
+            const std::wstring suffix = stem.substr(stem.size() - suffixLen);
+            const size_t remaining = stem.size() - suffixLen;
+            std::wstring prefix;
+            for (size_t len = 1; len <= remaining; ++len)
+            {
+                const std::wstring candidate = stem.substr(0, len) + L"…" + suffix + ext;
+                if (!fits(candidate)) break;
+                prefix = stem.substr(0, len);
+            }
+            return prefix + L"…" + suffix + ext;
+        }
+
+        std::wstring LeadingEllipsizePath(std::wstring const& path, double maxWidth, double fontSize)
+        {
+            if (path.empty() || MeasureUiTextWidth(path, fontSize) <= maxWidth) return path;
+            for (size_t start = 1; start < path.size(); ++start)
+            {
+                const std::wstring candidate = L"…" + path.substr(start);
+                if (MeasureUiTextWidth(candidate, fontSize) <= maxWidth) return candidate;
+            }
+            return L"…";
+        }
+
+        void ApplyTreeEntryLabel(TreeNodeEntry& entry, double sidebarWidth, double uiScale)
+        {
+            if (!entry.label) return;
+            const double fontSize = 12.5 * uiScale;
+            const double available = std::max(50.0, sidebarWidth - 48.0 - static_cast<double>(entry.depth) * 16.0);
+            const std::wstring fitted = MiddleEllipsizeText(entry.name, available, fontSize);
+            entry.label.Text(winrt::hstring(fitted));
+            if (fitted != entry.name)
+                ToolTipService::SetToolTip(entry.label, box_value(winrt::hstring(entry.name)));
+            else
+                ToolTipService::SetToolTip(entry.label, winrt::Windows::Foundation::IInspectable{ nullptr });
+        }
+
+        void ApplyTreeSearchRowLabels(TreeSearchRowEntry& row, double sidebarWidth, double uiScale)
+        {
+            if (!row.openRow || !row.name || !row.path) return;
+            const double available = std::max(60.0, sidebarWidth - 70.0);
+            const std::wstring fittedName = MiddleEllipsizeText(row.fileName, available, 12.5 * uiScale);
+            const std::wstring fittedPath = LeadingEllipsizePath(row.parentPath, available, 11.0 * uiScale);
+            row.name.Text(winrt::hstring(fittedName));
+            row.path.Text(winrt::hstring(fittedPath));
+            const bool clipped = fittedName != row.fileName || fittedPath != row.parentPath;
+            if (clipped)
+            {
+                const winrt::hstring tip(row.fileName + L"\n" + row.parentPath);
+                ToolTipService::SetToolTip(row.openRow, box_value(tip));
+                ToolTipService::SetToolTip(row.name, box_value(tip));
+                ToolTipService::SetToolTip(row.path, box_value(tip));
+            }
+            else
+            {
+                ToolTipService::SetToolTip(row.openRow, winrt::Windows::Foundation::IInspectable{ nullptr });
+                ToolTipService::SetToolTip(row.name, winrt::Windows::Foundation::IInspectable{ nullptr });
+                ToolTipService::SetToolTip(row.path, winrt::Windows::Foundation::IInspectable{ nullptr });
+            }
+        }
+
         uint32_t RgbOf(Color const& color)
         {
             return (static_cast<uint32_t>(color.R) << 16) |
@@ -263,6 +416,7 @@ namespace winrt::Asako_View_UWP::implementation
         ConfigureTitleBar();
         RebuildQuickThemeMenu();
         ApplyTheme();
+        InitFileTreeResize();
         RefreshExtRailAsync(true);
 
         m_colorChangedRevoker = m_uiSettings.ColorValuesChanged(winrt::auto_revoke, [weak = get_weak()](UISettings const&, IInspectable const&)
@@ -323,6 +477,29 @@ namespace winrt::Asako_View_UWP::implementation
         RootGrid().AddHandler(UIElement::PointerPressedEvent(), winrt::box_value(immersivePressed), true);
         RootGrid().AddHandler(UIElement::PointerMovedEvent(), winrt::box_value(immersiveMoved), true);
         RootGrid().AddHandler(UIElement::PointerReleasedEvent(), winrt::box_value(immersiveReleased), true);
+        RootGrid().PointerExited([weak](IInspectable const&, PointerRoutedEventArgs const&)
+        {
+            auto self = weak.get();
+            if (!self || self->m_immersiveFullscreen) return;
+            if (auto s = self->GetActiveSession();
+                s && (s->kind == TabKind::Pdf || s->kind == TabKind::Ebook) && s->bottomBarNear)
+            {
+                s->bottomBarNear = false;
+                self->ApplyReaderBottomBarState(s);
+            }
+        });
+        RootGrid().SizeChanged([weak](IInspectable const&, SizeChangedEventArgs const&)
+        {
+            if (auto self = weak.get())
+            {
+                self->RefreshTopPageCounters();
+                if (self->m_sidebarOpen)
+                {
+                    self->ApplySidebarLayout();
+                    if (!self->m_sidebarResizing) self->RefreshFileTreeLabels();
+                }
+            }
+        });
     }
 
     void MainPage::RestoreRememberedWindowSize()
@@ -609,6 +786,8 @@ namespace winrt::Asako_View_UWP::implementation
         TitleBarLine().Background(asako::ThemeManager::Brush(m_palette.line));
         SidebarPanel().Background(asako::ThemeManager::Brush(m_palette.surface));
         SidebarDivider().Background(asako::ThemeManager::Brush(m_palette.line));
+        if (auto indicator = SidebarResizeIndicator())
+            indicator.Background(asako::ThemeManager::Brush(m_palette.accent));
         ContentHostGrid().Background(asako::ThemeManager::Brush(m_palette.canvas));
         ExtPanelDivider().Background(asako::ThemeManager::Brush(m_palette.line));
         ExtViewPanel().Background(asako::ThemeManager::Brush(m_palette.surface));
@@ -1203,24 +1382,41 @@ namespace winrt::Asako_View_UWP::implementation
                 }
                 tab->hostHidTopBars = false;
             }
-            // A folded ebook bottom bar stays folded even after immersive ends.
-            const bool showBottomForTab = showBottom && !tab->bottomBarFolded;
-            if (!showBottomForTab)
+            // 1.14: the reading HUD floats over the page. Normal windows use
+            // proximity/pin/auto-pulse; immersive fullscreen keeps its own
+            // temporary overlay state and must never write the normal fold.
+            if (immersive)
             {
+                const bool showBottomForTab = showBottom && !tab->bottomBarFolded;
                 for (auto const& bar : tab->immersiveBottomBars)
                 {
-                    if (bar) bar.Visibility(Visibility::Collapsed);
+                    if (bar) bar.Visibility(showBottomForTab ? Visibility::Visible : Visibility::Collapsed);
                 }
-                if (!tab->immersiveBottomBars.empty()) tab->hostHidBottomBars = true;
-            }
-            else if (tab->hostHidBottomBars)
-            {
-                for (auto const& bar : tab->immersiveBottomBars)
+                tab->hostHidBottomBars = !showBottomForTab && !tab->immersiveBottomBars.empty();
+                if (tab->readingBottomBar)
                 {
-                    if (bar) bar.Visibility(Visibility::Visible);
+                    tab->readingBottomBar.Opacity(showBottomForTab ? 1.0 : 0.0);
+                    tab->readingBottomBar.IsHitTestVisible(showBottomForTab);
                 }
-                tab->hostHidBottomBars = false;
+                if (tab->bottomBarExpandHandle) tab->bottomBarExpandHandle.Visibility(Visibility::Collapsed);
             }
+            else
+            {
+                if (tab->hostHidBottomBars)
+                {
+                    for (auto const& bar : tab->immersiveBottomBars)
+                    {
+                        if (bar) bar.Visibility(Visibility::Visible);
+                    }
+                    tab->hostHidBottomBars = false;
+                }
+                if (tab->readingBottomBar) ApplyReaderBottomBarState(tab);
+            }
+        }
+        for (auto& [id, tab] : m_tabs)
+        {
+            (void)id;
+            if (tab) UpdateMarkdownFormatBarState(tab);
         }
         if (m_toolbarExpandHandle)
         {
@@ -1248,6 +1444,358 @@ namespace winrt::Asako_View_UWP::implementation
         {
             m_immersiveNextArrow.Visibility(edges && m_immersiveRightShown ? Visibility::Visible : Visibility::Collapsed);
         }
+    }
+
+    void MainPage::ApplyReaderBottomBarState(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || !s->readingBottomBar || m_immersiveFullscreen) return;
+        const bool folded = s->bottomBarFolded;
+        s->readingBottomBar.Visibility(folded ? Visibility::Collapsed : Visibility::Visible);
+        const bool pinned = s->kind == TabKind::Pdf
+            ? asako::AppPreferences::PdfHudPinned()
+            : asako::AppPreferences::EbookHudPinned();
+        const bool show = !folded && (pinned || s->bottomBarNear || s->bottomBarPulsing ||
+            s->bottomBarPageHeld || s->bottomBarMenuHeld);
+        s->readingBottomBar.Opacity(show ? 1.0 : 0.0);
+        s->readingBottomBar.IsHitTestVisible(show);
+        if (s->bottomBarExpandHandle)
+        {
+            const bool showHandle = folded && s->bottomBarNear;
+            s->bottomBarExpandHandle.Visibility(showHandle ? Visibility::Visible : Visibility::Collapsed);
+        }
+    }
+
+    void MainPage::SetReaderBottomFolded(std::shared_ptr<TabSession> const& s, bool folded)
+    {
+        if (!s || (s->kind != TabKind::Pdf && s->kind != TabKind::Ebook)) return;
+        if (s->bottomBarFolded == folded) return;
+        s->bottomBarFolded = folded;
+        s->bottomBarNear = !folded;
+        s->bottomBarPageHeld = false;
+        s->bottomBarMenuHeld = false;
+        s->bottomBarPulsing = false;
+        s->bottomBarPulseToken++;
+        if (s->bottomPageInput) s->bottomPageInput.Visibility(Visibility::Collapsed);
+        if (s->bottomPageButton) s->bottomPageButton.Visibility(Visibility::Visible);
+        if (s->ebookJumpHost) s->ebookJumpHost.Visibility(Visibility::Collapsed);
+        if (s->bottomBarExpandHandle) s->bottomBarExpandHandle.Visibility(Visibility::Collapsed);
+        if (m_immersiveFullscreen) ApplyImmersiveBarsAndOverlays();
+        else ApplyReaderBottomBarState(s);
+    }
+
+    void MainPage::UpdateReaderHudLockButton(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || !s->bottomBarLockButton) return;
+        const bool pdf = s->kind == TabKind::Pdf;
+        const bool pinned = pdf ? asako::AppPreferences::PdfHudPinned() : asako::AppPreferences::EbookHudPinned();
+        if (auto sp = s->bottomBarLockButton.Content().try_as<StackPanel>())
+        {
+            for (auto const& child : sp.Children())
+            {
+                if (auto icon = child.try_as<FontIcon>())
+                {
+                    icon.Glyph(pinned ? L"\uE785" : L"\uE72E");
+                    break;
+                }
+            }
+        }
+        const wchar_t* tip = pinned
+            ? L"取消锁定底栏（恢复靠近显示）"
+            : (pdf ? L"锁定 PDF 底栏（常驻显示）" : L"锁定电子书底栏（常驻显示）");
+        ToolTipService::SetToolTip(s->bottomBarLockButton, box_value(tip));
+    }
+
+    void MainPage::RefreshReaderHudStates()
+    {
+        for (auto& [id, tab] : m_tabs)
+        {
+            (void)id;
+            if (!tab) continue;
+            UpdateReaderHudLockButton(tab);
+            ApplyReaderBottomBarState(tab);
+        }
+    }
+
+    void MainPage::ToggleReaderHudPin(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s) return;
+        if (s->kind == TabKind::Pdf)
+        {
+            asako::AppPreferences::SavePdfHudPinned(!asako::AppPreferences::PdfHudPinned());
+        }
+        else if (s->kind == TabKind::Ebook)
+        {
+            asako::AppPreferences::SaveEbookHudPinned(!asako::AppPreferences::EbookHudPinned());
+        }
+        else
+        {
+            return;
+        }
+        RefreshReaderHudStates();
+    }
+
+    void MainPage::PulseReaderBottomBar(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || !s->readingBottomBar || s->bottomBarFolded || m_immersiveFullscreen) return;
+        if (!asako::AppPreferences::ShowHudOnPageChange()) return;
+        s->bottomBarPulsing = true;
+        const uint64_t token = ++s->bottomBarPulseToken;
+        ApplyReaderBottomBarState(s);
+        EndReaderBottomBarPulseAsync(s, token);
+    }
+
+    winrt::fire_and_forget MainPage::EndReaderBottomBarPulseAsync(std::shared_ptr<TabSession> s, uint64_t token)
+    {
+        auto lifetime = get_strong();
+        auto dispatcher = Dispatcher();
+        co_await winrt::resume_after(std::chrono::milliseconds(1850));
+        co_await winrt::resume_foreground(dispatcher);
+        if (!s || m_tabs.find(s->id) == m_tabs.end()) co_return;
+        if (s->bottomBarPulseToken != token) co_return;
+        s->bottomBarPulsing = false;
+        ApplyReaderBottomBarState(s);
+    }
+
+    Windows::UI::Xaml::Controls::StackPanel MainPage::BuildTopPageCounter(std::shared_ptr<TabSession> const& s)
+    {
+        StackPanel host;
+        host.Orientation(Orientation::Horizontal);
+        host.Spacing(2);
+        host.VerticalAlignment(VerticalAlignment::Center);
+        if (!s) return host;
+
+        Button button;
+        button.Background(asako::ThemeManager::Brush(m_palette.chrome));
+        button.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
+        button.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        button.CornerRadius(CornerRadiusHelper::FromUniformRadius(8));
+        button.Padding(ThicknessHelper::FromLengths(8, 2, 8, 2));
+        button.Height(28);
+        button.MinWidth(0);
+        button.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock text;
+        text.FontFamily(m_fonts.ResolvedFamily(asako::FontRole::Mono));
+        text.FontSize(12.5 * m_uiScale);
+        text.Foreground(asako::ThemeManager::Brush(m_palette.ink));
+        text.VerticalAlignment(VerticalAlignment::Center);
+        text.Text(L"…");
+        button.Content(text);
+        ToolTipService::SetToolTip(button, box_value(L"点击输入页码，滚轮翻页"));
+
+        std::weak_ptr<TabSession> ws = s;
+        button.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) ShowTopPageInput(live, true);
+        });
+        button.PointerWheelChanged([this, ws](IInspectable const&, PointerRoutedEventArgs const& e)
+        {
+            auto live = ws.lock();
+            if (!live) return;
+            const int delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            if (delta == 0) return;
+            if (live->kind == TabKind::Pdf) NavigatePdfOffset(live, delta < 0 ? 1 : -1);
+            else if (live->kind == TabKind::Ebook) StepEbookPage(live, delta < 0 ? 1 : -1);
+            e.Handled(true);
+        });
+
+        TextBox input;
+        input.Width(84);
+        input.Height(28);
+        input.FontSize(12.5 * m_uiScale);
+        input.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
+        input.PlaceholderText(s->kind == TabKind::Ebook ? L"页码或 35%" : L"页码");
+        input.Visibility(Visibility::Collapsed);
+        input.VerticalAlignment(VerticalAlignment::Center);
+        input.KeyDown([this, ws](IInspectable const& sender, KeyRoutedEventArgs const& e)
+        {
+            auto live = ws.lock();
+            auto box = sender.try_as<TextBox>();
+            if (!live || !box) return;
+            if (e.Key() == VirtualKey::Enter)
+            {
+                CommitTopPageInput(live, std::wstring(box.Text()));
+                e.Handled(true);
+            }
+            else if (e.Key() == VirtualKey::Escape)
+            {
+                ShowTopPageInput(live, false);
+                e.Handled(true);
+            }
+        });
+        input.LostFocus([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            auto live = ws.lock();
+            if (!live) return;
+            if (live->topPageInput && live->topPageInput.Visibility() == Visibility::Visible)
+                ShowTopPageInput(live, false);
+        });
+
+        s->topPageButton = button;
+        s->topPageText = text;
+        s->topPageInput = input;
+        host.Children().Append(button);
+        host.Children().Append(input);
+        UpdateTopPageCounter(s);
+        return host;
+    }
+
+    void MainPage::UpdateTopPageCounter(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || !s->topPageButton || !s->topPageText) return;
+        const bool supported = (s->kind == TabKind::Pdf && s->pdfPageCount > 0) ||
+            (s->kind == TabKind::Ebook && s->ebookChapters && !s->ebookChapters->empty());
+        const bool enabled = supported && asako::AppPreferences::ShowToolbarPageCounter();
+        const bool editing = s->topPageInput && s->topPageInput.Visibility() == Visibility::Visible;
+        if (!enabled)
+        {
+            if (s->topPageInput) s->topPageInput.Visibility(Visibility::Collapsed);
+            s->topPageButton.Visibility(Visibility::Collapsed);
+            return;
+        }
+        s->topPageButton.Visibility(editing ? Visibility::Collapsed : Visibility::Visible);
+        if (editing) return;
+
+        auto host = ContentHostGrid();
+        const double width = host ? host.ActualWidth() : 0.0;
+        const bool compact = width > 0.0 && width < 640.0;
+        std::wstring hint;
+        if (s->kind == TabKind::Pdf)
+        {
+            const int total = std::max(1, s->pdfPageCount);
+            const int left = std::clamp(s->pdfPageIndex, 0, total - 1);
+            const bool showRight = s->pdfDoublePage && left + 1 < total;
+            const int first = left + 1;
+            const int last = showRight ? left + 2 : first;
+            const std::wstring range = showRight ? (std::to_wstring(first) + L"–" + std::to_wstring(last)) : std::to_wstring(first);
+        s->topPageText.Text(compact ? std::to_wstring(first) : (range + L" / " + std::to_wstring(total)));
+            hint = L"第 " + range + L" / " + std::to_wstring(total) + L" 页 · 点击输入页码，滚轮翻页";
+        }
+        else
+        {
+            EnsureEbookPageIndex(s);
+            const uint32_t current = CurrentEbookPage(s);
+            const uint32_t total = std::max<uint32_t>(1, s->ebookTotalPages);
+            s->topPageText.Text(compact ? std::to_wstring(current)
+                : (std::to_wstring(current) + L" / 约 " + std::to_wstring(total)));
+            const int percent = std::clamp(static_cast<int>(std::lround(
+                100.0 * static_cast<double>(current) / static_cast<double>(total))), 0, 100);
+            hint = L"约 " + std::to_wstring(current) + L" / " + std::to_wstring(total) +
+                L" 页 · 已读 " + std::to_wstring(percent) +
+                L"% · 每约 600 个正文字符为一页 · 点击输入页码或 35% 跳转，滚轮翻页";
+        }
+        ToolTipService::SetToolTip(s->topPageButton, box_value(winrt::hstring(hint)));
+    }
+
+    void MainPage::RefreshTopPageCounters()
+    {
+        for (auto& [id, tab] : m_tabs)
+        {
+            (void)id;
+            if (tab) UpdateTopPageCounter(tab);
+        }
+    }
+
+    void MainPage::ShowTopPageInput(std::shared_ptr<TabSession> const& s, bool show)
+    {
+        if (!s || !s->topPageInput || !s->topPageButton) return;
+        if (show)
+        {
+            if (!asako::AppPreferences::ShowToolbarPageCounter()) return;
+            if (s->bottomPageInput) s->bottomPageInput.Visibility(Visibility::Collapsed);
+            if (s->bottomPageButton) s->bottomPageButton.Visibility(Visibility::Visible);
+            if (s->ebookJumpHost) s->ebookJumpHost.Visibility(Visibility::Collapsed);
+            if (s->bottomBarPageHeld)
+            {
+                s->bottomBarPageHeld = false;
+                ApplyReaderBottomBarState(s);
+            }
+            s->topPageInput.Text(L"");
+            s->topPageInput.Visibility(Visibility::Visible);
+            s->topPageButton.Visibility(Visibility::Collapsed);
+            try
+            {
+                s->topPageInput.Focus(FocusState::Programmatic);
+                s->topPageInput.SelectAll();
+            }
+            catch (...) {}
+        }
+        else
+        {
+            s->topPageInput.Visibility(Visibility::Collapsed);
+            UpdateTopPageCounter(s);
+        }
+    }
+
+    void MainPage::CommitTopPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text)
+    {
+        if (!s) return;
+        if (s->kind == TabKind::Pdf)
+        {
+            int page = 0;
+            if (!ParseReaderPageInput(text, s->pdfPageCount, page))
+            {
+                ShowToast(L"请输入页码（如 12）或百分比（如 35%）");
+                return;
+            }
+            ShowTopPageInput(s, false);
+            JumpToPdfPage(s, page);
+        }
+        else if (s->kind == TabKind::Ebook)
+        {
+            CommitEbookPageInput(s, text);
+        }
+    }
+
+    void MainPage::JumpToPdfPage(std::shared_ptr<TabSession> const& s, int page)
+    {
+        if (!s || s->kind != TabKind::Pdf || s->pdfPageCount <= 0) return;
+        s->pdfPageIndex = std::clamp(page - 1, 0, s->pdfPageCount - 1);
+        RenderPdfSessionAsync(s);
+    }
+
+    void MainPage::ShowPdfPageInput(std::shared_ptr<TabSession> const& s, bool show)
+    {
+        if (!s || s->kind != TabKind::Pdf || !s->bottomPageInput || !s->bottomPageButton) return;
+        if (show)
+        {
+            if (s->bottomBarFolded) return;
+            if (s->topPageInput) s->topPageInput.Visibility(Visibility::Collapsed);
+            UpdateTopPageCounter(s);
+            s->bottomPageButton.Visibility(Visibility::Collapsed);
+            s->bottomPageInput.Text(L"");
+            s->bottomPageInput.Visibility(Visibility::Visible);
+            s->bottomBarPageHeld = true;
+            ApplyReaderBottomBarState(s);
+            try
+            {
+                s->bottomPageInput.Focus(FocusState::Programmatic);
+                s->bottomPageInput.SelectAll();
+            }
+            catch (...) {}
+        }
+        else
+        {
+            s->bottomPageInput.Visibility(Visibility::Collapsed);
+            s->bottomPageButton.Visibility(Visibility::Visible);
+            if (s->bottomBarPageHeld)
+            {
+                s->bottomBarPageHeld = false;
+                ApplyReaderBottomBarState(s);
+            }
+        }
+    }
+
+    void MainPage::CommitPdfPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text)
+    {
+        if (!s || s->kind != TabKind::Pdf) return;
+        int page = 0;
+        if (!ParseReaderPageInput(text, s->pdfPageCount, page))
+        {
+            ShowToast(L"请输入页码（如 12）或百分比（如 35%）");
+            return;
+        }
+        ShowPdfPageInput(s, false);
+        JumpToPdfPage(s, page);
     }
 
     void MainPage::ApplyImmersiveState()
@@ -1469,19 +2017,23 @@ namespace winrt::Asako_View_UWP::implementation
         }
         UpdateToolbarFoldHover(position);
         auto s = GetActiveSession();
-        if (!s || s->kind != TabKind::Ebook || !s->bottomBarFolded) return;
+        if (!s || (s->kind != TabKind::Pdf && s->kind != TabKind::Ebook) || !s->readingBottomBar) return;
         auto host = ContentHostGrid();
         if (!host) return;
         const double w = host.ActualWidth();
         const double h = host.ActualHeight();
         if (w <= 0.0 || h <= 0.0) return;
         if (position.X < 0.0 || position.X > w) return;
-        // 56px to reveal the expand handle, 84px to release it.
-        const bool nearBottom = s->ebookBottomNear ? (position.Y >= h - 84.0) : (position.Y >= h - 56.0);
-        if (nearBottom != s->ebookBottomNear)
+        // Folded handle: 56/84 px. Floating bar: 86/118 px, matching the
+        // desktop reader HUD's enter/leave hysteresis.
+        const double threshold = s->bottomBarFolded
+            ? (s->bottomBarNear ? 84.0 : 56.0)
+            : (s->bottomBarNear ? 118.0 : 86.0);
+        const bool nearBottom = position.Y >= h - threshold;
+        if (nearBottom != s->bottomBarNear)
         {
-            s->ebookBottomNear = nearBottom;
-            ApplyEbookBottomFoldState(s);
+            s->bottomBarNear = nearBottom;
+            ApplyReaderBottomBarState(s);
         }
     }
 
@@ -1730,7 +2282,7 @@ namespace winrt::Asako_View_UWP::implementation
         }
         if (s->textDirtyText)
         {
-            s->textDirtyText.Text(s->isDirty ? L"未保存" : L"");
+            s->textDirtyText.Text(s->isDirty ? L"未保存" : (s->path.empty() ? L"新草稿" : L"已保存"));
         }
         RefreshVerticalTabs();
     }
@@ -1825,12 +2377,18 @@ namespace winrt::Asako_View_UWP::implementation
         s->ebookHitsListBtn = nullptr;
         s->docHostContainer = nullptr;
         s->ebookScroller = nullptr;
-        s->ebookPageInfoText = nullptr;
-        s->ebookPageInput = nullptr;
+        s->readingBottomBar = nullptr;
+        s->bottomPageButton = nullptr;
+        s->bottomPageInfoText = nullptr;
+        s->bottomPageInput = nullptr;
+        s->bottomBarLockButton = nullptr;
+        s->bottomBarExpandHandle = nullptr;
+        s->topPageButton = nullptr;
+        s->topPageText = nullptr;
+        s->topPageInput = nullptr;
         s->ebookZoomText = nullptr;
         s->ebookJumpHost = nullptr;
         s->ebookJumpInput = nullptr;
-        s->ebookBottomExpandHandle = nullptr;
         s->ebookPagesBefore.clear();
         s->ebookTotalPages = 0;
         s->ebookAnnotations.clear();
@@ -2202,7 +2760,7 @@ namespace winrt::Asako_View_UWP::implementation
         hTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
         hTitle.Foreground(asako::ThemeManager::Brush(m_palette.ink));
         TextBlock hSub;
-        hSub.Text(L"轻快、安静、顺手的多格式阅读器 · C++/WinRT + WinUI 2 + PDFium（AppContainer 原生构建）");
+        hSub.Text(L"轻快、安静、顺手的多格式阅读器 · C++/WinRT + WinUI 2 · PDFium 按需组件");
         hSub.FontSize(13.5 * m_uiScale);
         hSub.Foreground(asako::ThemeManager::Brush(m_palette.muted));
         hSub.TextWrapping(TextWrapping::Wrap);
@@ -2570,7 +3128,7 @@ namespace winrt::Asako_View_UWP::implementation
         }
     }
 
-    winrt::fire_and_forget MainPage::OpenFileAsync(StorageFile file)
+    winrt::fire_and_forget MainPage::OpenFileAsync(StorageFile file, bool forceNewTab)
     {
         auto lifetime = get_strong();
         if (!file) co_return;
@@ -2579,7 +3137,7 @@ namespace winrt::Asako_View_UWP::implementation
         std::wstring fileName(file.Name());
 
         // Focus existing tab if already open
-        if (!filePath.empty())
+        if (!forceNewTab && !filePath.empty())
         {
             for (auto const& [id, existing] : m_tabs)
             {
@@ -2967,11 +3525,167 @@ namespace winrt::Asako_View_UWP::implementation
     void MainPage::SetSidebarOpen(bool open)
     {
         m_sidebarOpen = open;
-        const bool visible = open && !m_domFullscreen.Active() && !m_immersiveFullscreen;
-        SidebarCol().Width(visible ? GridLengthHelper::FromPixels(260) : GridLengthHelper::FromPixels(0));
-        SidebarDividerCol().Width(visible ? GridLengthHelper::FromPixels(1) : GridLengthHelper::FromPixels(0));
-        SidebarPanel().Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
-        SidebarDivider().Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
+        ApplySidebarLayout();
+        if (m_sidebarOpen) RefreshFileTreeLabels();
+    }
+
+    double MainPage::ComputeSidebarMaxWidth()
+    {
+        double total = WorkbenchGrid() ? WorkbenchGrid().ActualWidth() : 0.0;
+        if (total <= 0.0 && RootGrid()) total = RootGrid().ActualWidth();
+        double reserved = 1.0; // sidebar divider
+        if (ExtViewPanel() && ExtViewPanel().Visibility() == Visibility::Visible)
+            reserved += ExtViewPanel().ActualWidth() + ExtPanelDivider().ActualWidth();
+        if (ExtRailPanel() && ExtRailPanel().Visibility() == Visibility::Visible)
+            reserved += ExtRailPanel().ActualWidth() + ExtRailDivider().ActualWidth();
+        return std::clamp(total - reserved - 220.0, 200.0, 480.0);
+    }
+
+    void MainPage::ApplySidebarLayout()
+    {
+        if (!SidebarPanel() || !SidebarCol()) return;
+        const bool visible = m_sidebarOpen && !m_domFullscreen.Active() && !m_immersiveFullscreen;
+        if (!visible)
+        {
+            SidebarCol().Width(GridLengthHelper::FromPixels(0));
+            SidebarDividerCol().Width(GridLengthHelper::FromPixels(0));
+            SidebarPanel().Visibility(Visibility::Collapsed);
+            SidebarDivider().Visibility(Visibility::Collapsed);
+            return;
+        }
+        const double pref = asako::AppPreferences::FileTreeWidth();
+        const double maxWidth = ComputeSidebarMaxWidth();
+        const double desired = m_sidebarResizing ? m_sidebarWidth : pref;
+        m_sidebarWidth = std::clamp(desired, 200.0, maxWidth);
+        SidebarCol().Width(GridLengthHelper::FromPixels(m_sidebarWidth));
+        SidebarDividerCol().Width(GridLengthHelper::FromPixels(1));
+        SidebarPanel().Visibility(Visibility::Visible);
+        SidebarDivider().Visibility(Visibility::Visible);
+    }
+
+    void MainPage::RefreshFileTreeLabels()
+    {
+        for (auto& entry : m_treeEntries) ApplyTreeEntryLabel(entry, m_sidebarWidth, m_uiScale);
+        for (auto& row : m_treeSearchRows) ApplyTreeSearchRowLabels(row, m_sidebarWidth, m_uiScale);
+    }
+
+    void MainPage::UpdateSidebarResizeIndicator(bool show)
+    {
+        if (auto indicator = SidebarResizeIndicator())
+            indicator.Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    Windows::UI::Xaml::Controls::StackPanel MainPage::BuildFileTreeRow(std::wstring const& name, bool isFolder,
+        int depth, Windows::UI::Xaml::Controls::TextBlock& outLabel)
+    {
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(5);
+        row.VerticalAlignment(VerticalAlignment::Center);
+        FontIcon icon;
+        icon.Glyph(isFolder ? L"\uE8B7" : L"\uE8A5");
+        icon.FontSize(13);
+        icon.Foreground(asako::ThemeManager::Brush(m_palette.muted));
+        TextBlock label;
+        label.FontSize(12.5 * m_uiScale);
+        label.Foreground(asako::ThemeManager::Brush(m_palette.ink));
+        label.VerticalAlignment(VerticalAlignment::Center);
+        label.TextTrimming(TextTrimming::CharacterEllipsis);
+        const double available = std::max(50.0, m_sidebarWidth - 48.0 - static_cast<double>(depth) * 16.0);
+        const std::wstring fitted = MiddleEllipsizeText(name, available, 12.5 * m_uiScale);
+        label.Text(winrt::hstring(fitted));
+        if (fitted != name) ToolTipService::SetToolTip(label, box_value(winrt::hstring(name)));
+        row.Children().Append(icon);
+        row.Children().Append(label);
+        outLabel = label;
+        return row;
+    }
+
+    void MainPage::InitFileTreeResize()
+    {
+        auto grip = SidebarResizeGrip();
+        if (!grip) return;
+        auto weak = get_weak();
+        grip.PointerEntered([weak](IInspectable const&, PointerRoutedEventArgs const&)
+        {
+            auto self = weak.get();
+            if (!self || self->m_immersiveFullscreen) return;
+            self->UpdateSidebarResizeIndicator(true);
+            if (auto core = Window::Current().CoreWindow())
+                core.PointerCursor(CoreCursor(CoreCursorType::SizeWestEast, 0));
+        });
+        grip.PointerExited([weak](IInspectable const&, PointerRoutedEventArgs const&)
+        {
+            auto self = weak.get();
+            if (!self || self->m_sidebarResizing) return;
+            self->UpdateSidebarResizeIndicator(false);
+            if (auto core = Window::Current().CoreWindow())
+                core.PointerCursor(CoreCursor(CoreCursorType::Arrow, 0));
+        });
+        grip.PointerPressed([weak](IInspectable const& sender, PointerRoutedEventArgs const& e)
+        {
+            auto self = weak.get();
+            auto element = sender.try_as<UIElement>();
+            if (!self || !element || self->m_immersiveFullscreen) return;
+            auto point = e.GetCurrentPoint(self->RootGrid());
+            if (!point.Properties().IsLeftButtonPressed()) return;
+            self->m_sidebarResizing = true;
+            self->m_sidebarResizePointerId = e.Pointer().PointerId();
+            self->m_sidebarResizeStartX = point.Position().X;
+            self->m_sidebarResizeStartWidth = self->m_sidebarWidth;
+            element.CapturePointer(e.Pointer());
+            self->UpdateSidebarResizeIndicator(true);
+            e.Handled(true);
+        });
+        grip.PointerMoved([weak](IInspectable const&, PointerRoutedEventArgs const& e)
+        {
+            auto self = weak.get();
+            if (!self || !self->m_sidebarResizing) return;
+            if (e.Pointer().PointerId() != self->m_sidebarResizePointerId) return;
+            auto point = e.GetCurrentPoint(self->RootGrid());
+            self->m_sidebarWidth = self->m_sidebarResizeStartWidth +
+                (point.Position().X - self->m_sidebarResizeStartX);
+            self->ApplySidebarLayout();
+            e.Handled(true);
+        });
+        grip.PointerReleased([weak](IInspectable const& sender, PointerRoutedEventArgs const& e)
+        {
+            auto self = weak.get();
+            if (!self || !self->m_sidebarResizing) return;
+            auto element = sender.try_as<UIElement>();
+            self->m_sidebarResizing = false;
+            if (element) element.ReleasePointerCaptures();
+            const double maxWidth = self->ComputeSidebarMaxWidth();
+            const bool atWindowCap = maxWidth < 479.5 &&
+                std::abs(self->m_sidebarWidth - maxWidth) < 0.5;
+            if (!atWindowCap)
+                asako::AppPreferences::SaveFileTreeWidth(self->m_sidebarWidth);
+            self->ApplySidebarLayout();
+            self->RefreshFileTreeLabels();
+            self->UpdateSidebarResizeIndicator(false);
+            if (auto core = Window::Current().CoreWindow())
+                core.PointerCursor(CoreCursor(CoreCursorType::Arrow, 0));
+            e.Handled(true);
+        });
+        grip.PointerCaptureLost([weak](IInspectable const&, PointerRoutedEventArgs const&)
+        {
+            auto self = weak.get();
+            if (!self || !self->m_sidebarResizing) return;
+            self->m_sidebarResizing = false;
+            self->ApplySidebarLayout();
+            self->RefreshFileTreeLabels();
+            self->UpdateSidebarResizeIndicator(false);
+        });
+        grip.DoubleTapped([weak](IInspectable const&, DoubleTappedRoutedEventArgs const& e)
+        {
+            auto self = weak.get();
+            if (!self || self->m_immersiveFullscreen) return;
+            self->m_sidebarResizing = false;
+            asako::AppPreferences::SaveFileTreeWidth(268.0);
+            self->ApplySidebarLayout();
+            self->RefreshFileTreeLabels();
+            e.Handled(true);
+        });
     }
 
     winrt::fire_and_forget MainPage::PickAndOpenFolderAsync()
@@ -3004,6 +3718,7 @@ namespace winrt::Asako_View_UWP::implementation
         m_treeSearchResultCount = 0;
         if (auto search = FileTreeSearchBox()) search.Text(L"");
         if (auto results = FileTreeSearchResultsList()) results.Children().Clear();
+        m_treeSearchRows.clear();
         FileTreeSearchResultsPanel().Visibility(Visibility::Collapsed);
         FileTreeView().Visibility(Visibility::Visible);
         FileTreeView().RootNodes().Clear();
@@ -3018,10 +3733,12 @@ namespace winrt::Asako_View_UWP::implementation
                 if (!isDir && !asako::DocumentTypes::IsSupportedExtension(item.Name().c_str()))
                     continue;
                 muxc::TreeViewNode node;
-                node.Content(box_value(std::wstring(isDir ? L"📁 " : L"") + std::wstring(item.Name())));
+                TextBlock label;
+                const std::wstring name(item.Name().c_str());
+                node.Content(BuildFileTreeRow(name, isDir, 0, label));
                 if (isDir) node.HasUnrealizedChildren(true);
                 FileTreeView().RootNodes().Append(node);
-                m_treeEntries.push_back({ node, item, isDir, false });
+                m_treeEntries.push_back({ node, item, isDir, false, name, 0, label });
             }
         }
         catch (hresult_error const& ex)
@@ -3039,6 +3756,7 @@ namespace winrt::Asako_View_UWP::implementation
 
         auto folder = entry.item.try_as<StorageFolder>();
         auto parentNode = entry.node;
+        const int childDepth = entry.depth + 1;
         entry.loaded = true;
         if (!folder) co_return;
 
@@ -3047,14 +3765,16 @@ namespace winrt::Asako_View_UWP::implementation
             auto items = co_await folder.GetItemsAsync();
             for (auto const& item : items)
             {
-                bool isDir = item.IsOfType(StorageItemTypes::Folder);
-                if (!isDir && !asako::DocumentTypes::IsSupportedExtension(item.Name().c_str()))
-                    continue;
-                muxc::TreeViewNode child;
-                child.Content(box_value(std::wstring(isDir ? L"📁 " : L"") + std::wstring(item.Name())));
-                if (isDir) child.HasUnrealizedChildren(true);
-                parentNode.Children().Append(child);
-                m_treeEntries.push_back({ child, item, isDir, false });
+            bool isDir = item.IsOfType(StorageItemTypes::Folder);
+            if (!isDir && !asako::DocumentTypes::IsSupportedExtension(item.Name().c_str()))
+                continue;
+            muxc::TreeViewNode child;
+            TextBlock label;
+            const std::wstring childName(item.Name().c_str());
+            child.Content(BuildFileTreeRow(childName, isDir, childDepth, label));
+            if (isDir) child.HasUnrealizedChildren(true);
+            parentNode.Children().Append(child);
+            m_treeEntries.push_back({ child, item, isDir, false, childName, childDepth, label });
             }
             parentNode.HasUnrealizedChildren(false);
         }
@@ -3066,6 +3786,7 @@ namespace winrt::Asako_View_UWP::implementation
         const uint64_t token = ++m_treeSearchToken;
         m_treeSearchResultCount = 0;
         if (auto results = FileTreeSearchResultsList()) results.Children().Clear();
+        m_treeSearchRows.clear();
         std::wstring query;
         if (auto box = FileTreeSearchBox()) query = PrepareSearchQuery(box.Text().c_str());
         if (query.empty())
@@ -3084,6 +3805,20 @@ namespace winrt::Asako_View_UWP::implementation
         if (!file || token != m_treeSearchToken) return;
         auto list = FileTreeSearchResultsList();
         if (!list) return;
+        const std::wstring fileName(file.Name().c_str());
+        std::wstring parent = relative;
+        const size_t slash = parent.rfind(L'\\');
+        if (slash != std::wstring::npos && slash > 0) parent.resize(slash);
+        else parent.clear();
+        if (parent.empty()) parent = L"当前文件夹";
+
+        Grid rowGrid;
+        rowGrid.HorizontalAlignment(HorizontalAlignment::Stretch);
+        ColumnDefinition rc0; rc0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition rc1; rc1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        rowGrid.ColumnDefinitions().Append(rc0);
+        rowGrid.ColumnDefinitions().Append(rc1);
+
         Button row;
         row.HorizontalAlignment(HorizontalAlignment::Stretch);
         row.HorizontalContentAlignment(HorizontalAlignment::Left);
@@ -3095,12 +3830,12 @@ namespace winrt::Asako_View_UWP::implementation
         StackPanel sp;
         sp.Spacing(2);
         TextBlock name;
-        name.Text(file.Name());
+        name.Text(winrt::hstring(fileName));
         name.FontSize(12.5 * m_uiScale);
         name.Foreground(asako::ThemeManager::Brush(m_palette.ink));
         name.TextTrimming(TextTrimming::CharacterEllipsis);
         TextBlock pathText;
-        pathText.Text(winrt::hstring(relative));
+        pathText.Text(winrt::hstring(parent));
         pathText.FontSize(11 * m_uiScale);
         pathText.Foreground(asako::ThemeManager::Brush(m_palette.muted));
         pathText.TextTrimming(TextTrimming::CharacterEllipsis);
@@ -3109,10 +3844,35 @@ namespace winrt::Asako_View_UWP::implementation
         row.Content(sp);
         row.Click([this, file](IInspectable const&, RoutedEventArgs const&)
         {
-            OpenFileAsync(file);
+            OpenFileAsync(file, IsKeyDown(VirtualKey::Control));
         });
-        ToolTipService::SetToolTip(row, box_value(relative));
-        list.Children().Append(row);
+        Grid::SetColumn(row, 0);
+        rowGrid.Children().Append(row);
+
+        Button plus;
+        plus.Width(26);
+        plus.Height(26);
+        plus.MinWidth(0);
+        plus.MinHeight(0);
+        plus.Padding(ThicknessHelper::FromUniformLength(0));
+        plus.Background(asako::ThemeManager::Brush(Colors::Transparent()));
+        plus.BorderThickness(ThicknessHelper::FromUniformLength(0));
+        plus.VerticalAlignment(VerticalAlignment::Center);
+        FontIcon plusIcon;
+        plusIcon.Glyph(L"\uE710");
+        plusIcon.FontSize(12);
+        plusIcon.Foreground(asako::ThemeManager::Brush(m_palette.muted));
+        plus.Content(plusIcon);
+        ToolTipService::SetToolTip(plus, box_value(L"在新标签页打开（Ctrl+单击）"));
+        plus.Click([this, file](IInspectable const&, RoutedEventArgs const&)
+        {
+            OpenFileAsync(file, true);
+        });
+        Grid::SetColumn(plus, 1);
+        rowGrid.Children().Append(plus);
+        list.Children().Append(rowGrid);
+        m_treeSearchRows.push_back({ row, name, pathText, fileName, parent });
+        ApplyTreeSearchRowLabels(m_treeSearchRows.back(), m_sidebarWidth, m_uiScale);
     }
 
     Windows::Foundation::IAsyncAction MainPage::SearchTreeFolderAsync(
@@ -3970,6 +4730,15 @@ namespace winrt::Asako_View_UWP::implementation
                 e.Handled(true);
             }
         }
+        else if (ctrl && !shift && !alt && (key == VirtualKey::B || key == VirtualKey::I))
+        {
+            if (auto s = GetActiveSession(); s && s->kind == TabKind::Text && s->isMarkdown &&
+                s->isSourceMode && !s->textWebMode && s->textEditorBox)
+            {
+                ApplyMarkdownFormat(s, key == VirtualKey::B ? L"bold" : L"italic");
+                e.Handled(true);
+            }
+        }
         else if (ctrl && !shift && key == VirtualKey::G)
         {
             if (auto s = GetActiveSession(); s && s->kind == TabKind::Ebook)
@@ -4048,10 +4817,11 @@ namespace winrt::Asako_View_UWP::implementation
             asako::AppPreferences::SaveSourceWordWrap(wrap);
             for (auto& [id, tab] : m_tabs)
             {
-                if (tab && tab->kind == TabKind::Text && tab->textEditorBox)
-                {
-                    tab->textEditorBox.TextWrapping(wrap ? TextWrapping::Wrap : TextWrapping::NoWrap);
-                }
+            if (tab && tab->kind == TabKind::Text && tab->textEditorBox)
+            {
+                tab->textEditorBox.TextWrapping(wrap ? TextWrapping::Wrap : TextWrapping::NoWrap);
+                tab->textEditorBox.MaxWidth(wrap ? 840.0 : 1.0e9);
+            }
             }
             ShowToast(wrap ? L"源代码已开启自动换行" : L"源代码已关闭自动换行");
             e.Handled(true);

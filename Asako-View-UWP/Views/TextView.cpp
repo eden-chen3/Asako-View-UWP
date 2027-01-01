@@ -370,15 +370,27 @@ ul,ol { padding-left: 1.6em; }
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
         s->hostHidBottomBars = false;
+        s->textEditorBox = nullptr;
+        s->textEncodingText = nullptr;
+        s->textEolText = nullptr;
+        s->textLineColText = nullptr;
+        s->textCountText = nullptr;
+        s->textDirtyText = nullptr;
+        s->textModeBtnLabel = nullptr;
+        s->textPaperBtnLabel = nullptr;
+        s->markdownFormatBar = nullptr;
+        s->markdownFormatToggleButton = nullptr;
         Grid layout;
         RowDefinition r0; r0.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
         RowDefinition r1; r1.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
-        RowDefinition r2; r2.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
-        RowDefinition r3; r3.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        RowDefinition r2; r2.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        RowDefinition r3; r3.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        RowDefinition r4; r4.Height(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
         layout.RowDefinitions().Append(r0);
         layout.RowDefinitions().Append(r1);
         layout.RowDefinitions().Append(r2);
         layout.RowDefinitions().Append(r3);
+        layout.RowDefinitions().Append(r4);
 
         Border toolbar;
         toolbar.Background(asako::ThemeManager::Brush(m_palette.surface));
@@ -528,16 +540,26 @@ ul,ol { padding-left: 1.6em; }
         });
 
         TextBlock dirtyTb;
-        dirtyTb.Text(s->isDirty ? L"未保存" : L"");
-        dirtyTb.FontSize(12);
+        dirtyTb.Text(s->isDirty ? L"未保存" : (s->path.empty() ? L"新草稿" : L"已保存"));
+        dirtyTb.FontSize(11.5);
         dirtyTb.Foreground(asako::ThemeManager::Brush(m_palette.accent));
         dirtyTb.VerticalAlignment(VerticalAlignment::Center);
-        dirtyTb.Margin(ThicknessHelper::FromLengths(8, 0, 0, 0));
         s->textDirtyText = dirtyTb;
 
         bar.Children().Append(saveBtn);
         bar.Children().Append(saveAsBtn);
         bar.Children().Append(encBtn);
+        Button formatToggleBtn;
+        if (s->isMarkdown)
+        {
+            formatToggleBtn = MakeToolbarButton(L"", L"格式 ▾", L"展开 Markdown 格式工具条", m_palette);
+            formatToggleBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+            {
+                if (auto live = ws.lock()) ToggleMarkdownFormatBar(live, false);
+            });
+            s->markdownFormatToggleButton = formatToggleBtn;
+            bar.Children().Append(formatToggleBtn);
+        }
 
         auto findBtn = MakeToolbarButton(L"\uE721", L"查找", L"页内查找 (Ctrl+F)", m_palette);
         findBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
@@ -562,7 +584,6 @@ ul,ol { padding-left: 1.6em; }
             }
         });
         bar.Children().Append(findBtn);
-        bar.Children().Append(dirtyTb);
         auto immersiveBtn = MakeToolbarButton(L"", L"沉浸", L"沉浸全屏 (Ctrl+Shift+F11)", m_palette);
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
@@ -572,6 +593,13 @@ ul,ol { padding-left: 1.6em; }
         toolbar.Child(bar);
         Grid::SetRow(toolbar, 0);
         layout.Children().Append(toolbar);
+
+        if (s->isMarkdown)
+        {
+            auto formatBar = BuildMarkdownFormatBar(s);
+            Grid::SetRow(formatBar, 1);
+            layout.Children().Append(formatBar);
+        }
 
         // In-page find bar (auto-hides until Ctrl+F / toolbar search is used)
         Border findBar;
@@ -659,48 +687,486 @@ ul,ol { padding-left: 1.6em; }
         s->textFindBar = findBar;
         s->textSearchBox = searchBox;
         s->textSearchStatusText = searchStatus;
-        Grid::SetRow(findBar, 1);
+        Grid::SetRow(findBar, 2);
         layout.Children().Append(findBar);
 
         Border host;
         host.Background(asako::ThemeManager::Brush(m_palette.canvas));
         s->textHostContainer = host;
-        Grid::SetRow(host, 2);
+        Grid::SetRow(host, 3);
         layout.Children().Append(host);
 
         Border bottom;
         bottom.Background(asako::ThemeManager::Brush(m_palette.chrome));
         bottom.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
         bottom.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
-        bottom.Padding(ThicknessHelper::FromLengths(14, 5, 14, 5));
+        bottom.Padding(ThicknessHelper::FromLengths(10, 2, 10, 2));
+        bottom.Height(26);
+        bottom.MinHeight(26);
 
-        StackPanel statusRow;
-        statusRow.Orientation(Orientation::Horizontal);
-        statusRow.Spacing(16);
-        statusRow.HorizontalAlignment(HorizontalAlignment::Right);
+        Grid statusGrid;
+        ColumnDefinition sc0; sc0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition sc1; sc1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        statusGrid.ColumnDefinitions().Append(sc0);
+        statusGrid.ColumnDefinitions().Append(sc1);
+
+        StackPanel leftStack;
+        leftStack.Orientation(Orientation::Horizontal);
+        leftStack.Spacing(8);
+        leftStack.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(leftStack, 0);
+        leftStack.Children().Append(dirtyTb);
+
+        TextBlock lineCol;
+        lineCol.FontFamily(m_fonts.ResolvedFamily(asako::FontRole::Mono));
+        lineCol.FontSize(11.5);
+        lineCol.Foreground(asako::ThemeManager::Brush(m_palette.muted));
+        lineCol.VerticalAlignment(VerticalAlignment::Center);
+        s->textLineColText = lineCol;
+        leftStack.Children().Append(lineCol);
+
+        TextBlock countText;
+        countText.FontFamily(m_fonts.ResolvedFamily(asako::FontRole::Mono));
+        countText.FontSize(11.5);
+        countText.Foreground(asako::ThemeManager::Brush(m_palette.muted));
+        countText.VerticalAlignment(VerticalAlignment::Center);
+        s->textCountText = countText;
+        leftStack.Children().Append(countText);
+        statusGrid.Children().Append(leftStack);
+
+        StackPanel rightStack;
+        rightStack.Orientation(Orientation::Horizontal);
+        rightStack.Spacing(6);
+        rightStack.VerticalAlignment(VerticalAlignment::Center);
+        rightStack.HorizontalAlignment(HorizontalAlignment::Right);
+        Grid::SetColumn(rightStack, 1);
 
         TextBlock encInfo;
         encInfo.Text(asako::TextEncoding::DisplayName(s->encoding));
-        encInfo.FontSize(12);
+        encInfo.FontSize(11.5);
         encInfo.Foreground(asako::ThemeManager::Brush(m_palette.muted));
         s->textEncodingText = encInfo;
 
         TextBlock eolInfo;
         eolInfo.Text(s->lineEnding == asako::LineEnding::CRLF ? L"CRLF" : L"LF");
-        eolInfo.FontSize(12);
+        eolInfo.FontSize(11.5);
         eolInfo.Foreground(asako::ThemeManager::Brush(m_palette.muted));
         s->textEolText = eolInfo;
 
-        statusRow.Children().Append(encInfo);
-        statusRow.Children().Append(eolInfo);
-        bottom.Child(statusRow);
-        Grid::SetRow(bottom, 3);
+        rightStack.Children().Append(encInfo);
+        rightStack.Children().Append(eolInfo);
+        statusGrid.Children().Append(rightStack);
+        bottom.Child(statusGrid);
+        Grid::SetRow(bottom, 4);
         layout.Children().Append(bottom);
 
         s->immersiveTopBars.push_back(toolbar);
         s->immersiveBottomBars.push_back(bottom);
         ApplyImmersiveBarsAndOverlays();
         return layout;
+    }
+
+    FrameworkElement MainPage::BuildMarkdownFormatBar(std::shared_ptr<TabSession> const& s)
+    {
+        Border bar;
+        bar.Height(34);
+        bar.Background(asako::ThemeManager::Brush(m_palette.surface));
+        bar.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
+        bar.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+        bar.Padding(ThicknessHelper::FromLengths(8, 3, 6, 3));
+
+        Grid grid;
+        ColumnDefinition c0; c0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        ColumnDefinition c1; c1.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Auto));
+        grid.ColumnDefinitions().Append(c0);
+        grid.ColumnDefinitions().Append(c1);
+        ScrollViewer scroll;
+        scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
+        scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(2);
+        row.VerticalAlignment(VerticalAlignment::Center);
+        std::weak_ptr<TabSession> ws = s;
+
+        auto addButton = [&](wchar_t const* label, wchar_t const* tip, std::wstring const& action)
+        {
+            Button button;
+            button.Background(asako::ThemeManager::Brush(Colors::Transparent()));
+            button.BorderThickness(ThicknessHelper::FromUniformLength(0));
+            button.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
+            button.MinWidth(0);
+            button.Height(26);
+            button.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+            TextBlock text;
+            text.Text(label);
+            text.FontSize(12);
+            text.Foreground(asako::ThemeManager::Brush(m_palette.ink));
+            text.VerticalAlignment(VerticalAlignment::Center);
+            button.Content(text);
+            if (tip && *tip) ToolTipService::SetToolTip(button, box_value(tip));
+            button.Click([this, ws, action](IInspectable const&, RoutedEventArgs const&)
+            {
+                if (auto live = ws.lock()) ApplyMarkdownFormat(live, action);
+            });
+            row.Children().Append(button);
+        };
+        auto addSeparator = [&]()
+        {
+            Border sep;
+            sep.Width(1);
+            sep.Height(14);
+            sep.Margin(ThicknessHelper::FromLengths(4, 0, 4, 0));
+            sep.Background(asako::ThemeManager::Brush(m_palette.line));
+            sep.Opacity(0.7);
+            row.Children().Append(sep);
+        };
+
+        addButton(L"H1", L"一级标题（再次点击取消）", L"h1");
+        addButton(L"H2", L"二级标题（再次点击取消）", L"h2");
+        addButton(L"H3", L"三级标题（再次点击取消）", L"h3");
+        addSeparator();
+        addButton(L"B", L"粗体 (Ctrl+B)", L"bold");
+        addButton(L"I", L"斜体 (Ctrl+I)", L"italic");
+        addButton(L"S", L"删除线", L"strike");
+        addButton(L"<>", L"行内代码", L"code");
+        addSeparator();
+        addButton(L"引用", L"引用当前行", L"quote");
+        addButton(L"• 列表", L"无序列表", L"ul");
+        addButton(L"1. 列表", L"有序列表", L"ol");
+        addSeparator();
+        addButton(L"链接", L"插入 Markdown 链接", L"link");
+        addButton(L"表格", L"插入 2×2 Markdown 表格", L"table");
+
+        scroll.Content(row);
+        grid.Children().Append(scroll);
+        auto collapseBtn = MakeToolbarButton(L"\uE70E", L"", L"收起格式工具条", m_palette);
+        collapseBtn.Height(26);
+        collapseBtn.Padding(ThicknessHelper::FromLengths(6, 2, 6, 2));
+        collapseBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) ToggleMarkdownFormatBar(live, true);
+        });
+        Grid::SetColumn(collapseBtn, 1);
+        grid.Children().Append(collapseBtn);
+        bar.Child(grid);
+        s->markdownFormatBar = bar;
+        return bar;
+    }
+
+    void MainPage::UpdateMarkdownFormatBarState(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || s->kind != TabKind::Text) return;
+        const bool source = s->isMarkdown && s->isSourceMode && !s->textWebMode;
+        const bool topHidden = m_immersiveFullscreen ? !m_immersiveBarsShown : m_toolbarFolded;
+        if (s->markdownFormatBar)
+        {
+            const bool show = source && !s->markdownFormatFolded && !topHidden;
+            s->markdownFormatBar.Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+        }
+        if (s->markdownFormatToggleButton)
+        {
+            const bool showToggle = source && s->markdownFormatFolded && !topHidden;
+            s->markdownFormatToggleButton.Visibility(showToggle ? Visibility::Visible : Visibility::Collapsed);
+        }
+    }
+
+    void MainPage::ToggleMarkdownFormatBar(std::shared_ptr<TabSession> const& s, bool folded)
+    {
+        if (!s) return;
+        s->markdownFormatFolded = folded;
+        UpdateMarkdownFormatBarState(s);
+    }
+
+    void MainPage::ApplyMarkdownFormat(std::shared_ptr<TabSession> const& s, std::wstring const& action)
+    {
+        if (!s || !s->textEditorBox || !s->isMarkdown || !s->isSourceMode) return;
+        auto box = s->textEditorBox;
+        const std::wstring text(box.Text());
+        const int total = static_cast<int>(text.size());
+        int start = std::clamp(box.SelectionStart(), 0, total);
+        int len = std::clamp(box.SelectionLength(), 0, total - start);
+
+        auto replaceSelection = [&](int offset, int eraseLen, std::wstring const& replacement,
+            int newStart, int newLen)
+        {
+            box.Select(offset, eraseLen);
+            box.SelectedText(winrt::hstring(replacement));
+            box.Select(std::max(0, newStart), std::max(0, newLen));
+            box.Focus(FocusState::Programmatic);
+        };
+        auto wrap = [&](std::wstring const& open, std::wstring const& close, std::wstring const& placeholder)
+        {
+            if (len == 0)
+            {
+                const std::wstring ins = open + placeholder + close;
+                replaceSelection(start, 0, ins,
+                    start + static_cast<int>(open.size()), static_cast<int>(placeholder.size()));
+                return;
+            }
+            const std::wstring selected = text.substr(start, len);
+            const bool wrapped = start >= static_cast<int>(open.size()) &&
+                total - (start + len) >= static_cast<int>(close.size()) &&
+                text.compare(start - static_cast<int>(open.size()), open.size(), open) == 0 &&
+                text.compare(start + len, close.size(), close) == 0;
+            if (wrapped)
+            {
+                const int newStart = start - static_cast<int>(open.size());
+                replaceSelection(newStart, len + static_cast<int>(open.size()) + static_cast<int>(close.size()),
+                    selected, newStart, len);
+            }
+            else
+            {
+                replaceSelection(start, len, open + selected + close,
+                    start + static_cast<int>(open.size()), len);
+            }
+        };
+        auto lineBounds = [&]() -> std::pair<int, int>
+        {
+            const size_t prev = start > 0 ? text.rfind(L'\n', static_cast<size_t>(start - 1)) : std::wstring::npos;
+            int lineStart = prev == std::wstring::npos ? 0 : static_cast<int>(prev) + 1;
+            const size_t next = text.find(L'\n', static_cast<size_t>(start));
+            int lineEnd = next == std::wstring::npos ? total : static_cast<int>(next);
+            return { lineStart, lineEnd };
+        };
+        auto replaceLine = [&](std::wstring const& newLine)
+        {
+            auto [lineStart, lineEnd] = lineBounds();
+            const int caretInLine = std::clamp(start - lineStart, 0, static_cast<int>(newLine.size()));
+            replaceSelection(lineStart, lineEnd - lineStart, newLine, lineStart + caretInLine, 0);
+        };
+
+        if (action == L"bold") { wrap(L"**", L"**", L"粗体"); return; }
+        if (action == L"italic") { wrap(L"*", L"*", L"斜体"); return; }
+        if (action == L"strike") { wrap(L"~~", L"~~", L"删除线"); return; }
+        if (action == L"code") { wrap(L"`", L"`", L"代码"); return; }
+        if (action == L"link")
+        {
+            if (len == 0)
+            {
+                const std::wstring placeholder = L"链接文字";
+                const std::wstring ins = L"[" + placeholder + L"](url)";
+                replaceSelection(start, 0, ins, start + 1, static_cast<int>(placeholder.size()));
+            }
+            else
+            {
+                const std::wstring selected = text.substr(start, len);
+                const std::wstring ins = L"[" + selected + L"](url)";
+                replaceSelection(start, len, ins, start + 1 + len + 2, 3);
+            }
+            return;
+        }
+        if (action == L"table")
+        {
+            const std::wstring table = L"\n| 列 1 | 列 2 |\n| --- | --- |\n|  |  |\n";
+            replaceSelection(start, len, table, start + static_cast<int>(table.size()), 0);
+            return;
+        }
+        if (action == L"h1" || action == L"h2" || action == L"h3")
+        {
+            const int level = action == L"h1" ? 1 : (action == L"h2" ? 2 : 3);
+            auto [lineStart, lineEnd] = lineBounds();
+            std::wstring line = text.substr(lineStart, lineEnd - lineStart);
+            size_t pos = 0;
+            while (pos < line.size() && (line[pos] == L' ' || line[pos] == L'\t')) ++pos;
+            size_t hashes = 0;
+            while (pos + hashes < line.size() && line[pos + hashes] == L'#') ++hashes;
+            size_t contentStart = pos;
+            int oldLevel = 0;
+            if (hashes >= 1 && hashes <= 3 && pos + hashes < line.size() && line[pos + hashes] == L' ')
+            {
+                oldLevel = static_cast<int>(hashes);
+                contentStart = pos + hashes + 1;
+            }
+            std::wstring newLine = line.substr(0, pos);
+            if (oldLevel != level) newLine += std::wstring(static_cast<size_t>(level), L'#') + L" ";
+            newLine += line.substr(contentStart);
+            replaceLine(newLine);
+            return;
+        }
+        if (action == L"quote")
+        {
+            auto [lineStart, lineEnd] = lineBounds();
+            std::wstring line = text.substr(lineStart, lineEnd - lineStart);
+            size_t pos = 0;
+            while (pos < line.size() && (line[pos] == L' ' || line[pos] == L'\t')) ++pos;
+            if (line.compare(pos, 2, L"> ") == 0) line.erase(pos, 2);
+            else line.insert(pos, L"> ");
+            replaceLine(line);
+            return;
+        }
+        if (action == L"ul" || action == L"ol")
+        {
+            auto [lineStart, lineEnd] = lineBounds();
+            std::wstring line = text.substr(lineStart, lineEnd - lineStart);
+            size_t pos = 0;
+            while (pos < line.size() && (line[pos] == L' ' || line[pos] == L'\t')) ++pos;
+            bool bullet = pos + 1 < line.size() &&
+                (line[pos] == L'-' || line[pos] == L'*' || line[pos] == L'+') && line[pos + 1] == L' ';
+            size_t digits = 0;
+            while (pos + digits < line.size() && line[pos + digits] >= L'0' && line[pos + digits] <= L'9') ++digits;
+            const bool numbered = digits > 0 && pos + digits + 1 < line.size() &&
+                (line[pos + digits] == L'.' || line[pos + digits] == L')') && line[pos + digits + 1] == L' ';
+            const bool same = action == L"ul" ? bullet : numbered;
+            if (same)
+            {
+                line.erase(pos, action == L"ul" ? 2 : digits + 2);
+            }
+            else
+            {
+                if (bullet) line.erase(pos, 2);
+                else if (numbered) line.erase(pos, digits + 2);
+                line.insert(pos, action == L"ul" ? L"- " : L"1. ");
+            }
+            replaceLine(line);
+            return;
+        }
+    }
+
+    void MainPage::UpdateTextEditorStats(std::shared_ptr<TabSession> const& s)
+    {
+        if (!s || !s->textLineColText || !s->textCountText) return;
+        if (!s->textEditorBox)
+        {
+            s->textLineColText.Text(L"");
+            s->textCountText.Text(L"");
+            return;
+        }
+        auto box = s->textEditorBox;
+        const std::wstring text(box.Text());
+        const int total = static_cast<int>(text.size());
+        const int start = std::clamp(box.SelectionStart(), 0, total);
+        const int selLen = std::clamp(box.SelectionLength(), 0, total - start);
+        int line = 1;
+        int column = 1;
+        for (int i = 0; i < start; ++i)
+        {
+            if (text[i] == L'\n')
+            {
+                ++line;
+                column = 1;
+            }
+            else if (text[i] == L'\r')
+            {
+                // CRLF counts as one line break, not an extra column.
+            }
+            else
+            {
+                ++column;
+                if (text[i] >= 0xD800 && text[i] <= 0xDBFF && i + 1 < start &&
+                    text[i + 1] >= 0xDC00 && text[i + 1] <= 0xDFFF)
+                {
+                    ++i;
+                }
+            }
+        }
+        s->textLineColText.Text(L"行 " + std::to_wstring(line) + L" · 列 " + std::to_wstring(column));
+
+        auto isHan = [](uint32_t cp)
+        {
+            return (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) ||
+                (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x2FA1F);
+        };
+        auto countRange = [&](int from, int count, int& chars, int& han)
+        {
+            chars = 0;
+            han = 0;
+            int i = from;
+            const int end = from + count;
+            while (i < end)
+            {
+                uint32_t cp = static_cast<uint16_t>(text[i]);
+                ++i;
+                if (cp >= 0xD800 && cp <= 0xDBFF && i < end)
+                {
+                    const uint32_t low = static_cast<uint16_t>(text[i]);
+                    if (low >= 0xDC00 && low <= 0xDFFF)
+                    {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                        ++i;
+                    }
+                }
+                ++chars;
+                if (isHan(cp)) ++han;
+            }
+        };
+        if (selLen > 0)
+        {
+            int chars = 0, han = 0;
+            countRange(start, selLen, chars, han);
+            s->textCountText.Text(L"已选 " + std::to_wstring(chars) + L" 字 · 汉字 " + std::to_wstring(han));
+        }
+        else
+        {
+            int chars = 0, han = 0;
+            countRange(0, total, chars, han);
+            s->textCountText.Text(L"字符 " + std::to_wstring(chars) + L" · 汉字 " + std::to_wstring(han));
+        }
+    }
+
+    bool MainPage::HandleMarkdownListContinuation(std::shared_ptr<TabSession> const& s,
+        TextBox const& box, KeyRoutedEventArgs const& e)
+    {
+        if (!s || !box || !s->isMarkdown || !s->isSourceMode) return false;
+        if (e.Key() != VirtualKey::Enter) return false;
+        if (IsKeyDown(VirtualKey::Shift) || IsKeyDown(VirtualKey::Control) || IsKeyDown(VirtualKey::Menu))
+            return false;
+        const std::wstring text(box.Text());
+        const int total = static_cast<int>(text.size());
+        const int start = std::clamp(box.SelectionStart(), 0, total);
+        if (box.SelectionLength() != 0) return false;
+        const size_t prev = start > 0 ? text.rfind(L'\n', static_cast<size_t>(start - 1)) : std::wstring::npos;
+        const int lineStart = prev == std::wstring::npos ? 0 : static_cast<int>(prev) + 1;
+        const size_t next = text.find(L'\n', static_cast<size_t>(start));
+        const int lineEnd = next == std::wstring::npos ? total : static_cast<int>(next);
+        std::wstring before = text.substr(lineStart, start - lineStart);
+        size_t pos = 0;
+        while (pos < before.size() && (before[pos] == L' ' || before[pos] == L'\t')) ++pos;
+        const std::wstring indent = before.substr(0, pos);
+        std::wstring nextPrefix;
+        size_t markerEnd = pos;
+        if (before.compare(pos, 2, L"> ") == 0)
+        {
+            nextPrefix = indent + L"> ";
+            markerEnd = pos + 2;
+        }
+        else if (pos + 1 < before.size() &&
+            (before[pos] == L'-' || before[pos] == L'*' || before[pos] == L'+') && before[pos + 1] == L' ')
+        {
+            nextPrefix = indent + std::wstring(1, before[pos]) + L" ";
+            markerEnd = pos + 2;
+        }
+        else
+        {
+            size_t digits = 0;
+            while (pos + digits < before.size() && before[pos + digits] >= L'0' && before[pos + digits] <= L'9')
+                ++digits;
+            if (digits > 0 && pos + digits + 1 < before.size() &&
+                (before[pos + digits] == L'.' || before[pos + digits] == L')') &&
+                before[pos + digits + 1] == L' ')
+            {
+                int number = 1;
+                try { number = std::stoi(before.substr(pos, digits)); }
+                catch (...) { return false; }
+                nextPrefix = indent + std::to_wstring(number + 1) + before[pos + digits] + L" ";
+                markerEnd = pos + digits + 2;
+            }
+        }
+        if (nextPrefix.empty() || markerEnd > before.size()) return false;
+        const size_t at = markerEnd;
+        const size_t onlySpaces = before.find_first_not_of(L" \t", at);
+        if (start == lineEnd && onlySpaces == std::wstring::npos)
+        {
+            box.Select(lineStart, lineEnd - lineStart);
+            box.SelectedText(hstring(L""));
+            box.Select(lineStart, 0);
+            return true;
+        }
+        const std::wstring ins = L"\n" + nextPrefix;
+        box.Select(start, 0);
+        box.SelectedText(hstring(ins));
+        box.Select(start + static_cast<int>(ins.size()), 0);
+        return true;
     }
 
     void MainPage::RefreshTextViewMode(std::shared_ptr<TabSession> const& s)
@@ -713,6 +1179,7 @@ ul,ol { padding-left: 1.6em; }
             ? asako::BuildReadingPalette(m_palette, s->readingPaper)
             : m_palette;
         s->textHostContainer.Background(asako::ThemeManager::Brush(readingPalette.canvas));
+        UpdateMarkdownFormatBarState(s);
 
         if (s->textEncodingText)
             s->textEncodingText.Text(asako::TextEncoding::DisplayName(s->encoding));
@@ -729,6 +1196,7 @@ ul,ol { padding-left: 1.6em; }
         if (s->textWebMode)
         {
             s->textEditorBox = nullptr;
+            UpdateTextEditorStats(s);
             auto webView = muxc::WebView2();
             s->textWebView = webView;
             s->textWebEscapeWired = false;
@@ -742,6 +1210,7 @@ ul,ol { padding-left: 1.6em; }
         if (s->isDelimited && !s->isSourceMode)
         {
             s->textEditorBox = nullptr;
+            UpdateTextEditorStats(s);
             StartTableEditorAsync(s, false);
             return;
         }
@@ -772,7 +1241,10 @@ ul,ol { padding-left: 1.6em; }
         {
             TextBox box;
             box.AcceptsReturn(true);
-            box.TextWrapping(asako::AppPreferences::SourceWordWrap() ? TextWrapping::Wrap : TextWrapping::NoWrap);
+            const bool wrap = asako::AppPreferences::SourceWordWrap();
+            box.TextWrapping(wrap ? TextWrapping::Wrap : TextWrapping::NoWrap);
+            box.MaxWidth(wrap ? 840.0 : 1.0e9);
+            box.HorizontalAlignment(HorizontalAlignment::Stretch);
             box.FontFamily(m_fonts.ResolvedFamily(asako::FontRole::Mono));
             box.FontSize(std::max(11.0, (m_fonts.contentFontSize - 1.5)) * m_uiScale);
             box.Background(asako::ThemeManager::Brush(readingPalette.surface));
@@ -794,9 +1266,25 @@ ul,ol { padding-left: 1.6em; }
                     UpdateTabHeader(s);
                 }
             });
+            box.SelectionChanged([this, ws](IInspectable const&, RoutedEventArgs const&)
+            {
+                if (auto live = ws.lock(); live && live->textEditorBox)
+                    UpdateTextEditorStats(live);
+            });
+            box.KeyDown([this, ws](IInspectable const& sender, KeyRoutedEventArgs const& e)
+            {
+                auto live = ws.lock();
+                auto edit = sender.try_as<TextBox>();
+                if (live && edit && live->isMarkdown && live->isSourceMode &&
+                    HandleMarkdownListContinuation(live, edit, e))
+                {
+                    e.Handled(true);
+                }
+            });
             s->textEditorBox = box;
             s->textHostContainer.Child(box);
         }
+        UpdateTextEditorStats(s);
     }
 
     void MainPage::RefreshTextViewPaper(std::shared_ptr<TabSession> const& s)

@@ -12,6 +12,7 @@ mod highlight;
 mod image_edit;
 mod image_pdf;
 mod office;
+mod pdfium_component;
 mod pdf_docx;
 mod plugin_net;
 mod plugins;
@@ -98,7 +99,7 @@ fn safe_bytes<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn asako_ffi_abi_version() -> u32 {
-    12
+    13
 }
 
 #[unsafe(no_mangle)]
@@ -1354,7 +1355,73 @@ pub extern "C" fn asako_plugin_uninstall(
             write_out_buf(out_msg_utf8, e.to_string().into_bytes());
             AsakoStatus::Io
         }
-        Err(_) => AsakoStatus::Internal,
+    Err(_) => AsakoStatus::Internal,
+    }
+}
+
+/// Downloads, verifies and installs the optional PDFium component into the
+/// app-local components directory supplied by the UWP host.
+#[unsafe(no_mangle)]
+pub extern "C" fn asako_pdfium_install_component(
+    root_ptr: *const u8,
+    root_len: usize,
+    out_msg_utf8: *mut AsakoBuffer,
+) -> AsakoStatus {
+    let Some(root_bytes) = safe_bytes(root_ptr, root_len) else {
+        return AsakoStatus::InvalidArg;
+    };
+    let Ok(root) = std::str::from_utf8(root_bytes) else {
+        return AsakoStatus::InvalidArg;
+    };
+    match catch_unwind(AssertUnwindSafe(|| pdfium_component::install(root))) {
+        Ok(Ok(message)) => {
+            write_out_buf(out_msg_utf8, message.into_bytes());
+            AsakoStatus::Ok
+        }
+        Ok(Err(error)) => {
+            write_out_buf(out_msg_utf8, error.to_string().into_bytes());
+            AsakoStatus::Io
+        }
+        Err(_) => {
+            write_out_buf(
+                out_msg_utf8,
+                b"PDFium component install panicked".to_vec(),
+            );
+            AsakoStatus::Internal
+        }
+    }
+}
+
+/// Removes the installed PDFium component from the app-local components
+/// directory. The caller must unload the DLL first.
+#[unsafe(no_mangle)]
+pub extern "C" fn asako_pdfium_uninstall_component(
+    root_ptr: *const u8,
+    root_len: usize,
+    out_msg_utf8: *mut AsakoBuffer,
+) -> AsakoStatus {
+    let Some(root_bytes) = safe_bytes(root_ptr, root_len) else {
+        return AsakoStatus::InvalidArg;
+    };
+    let Ok(root) = std::str::from_utf8(root_bytes) else {
+        return AsakoStatus::InvalidArg;
+    };
+    match catch_unwind(AssertUnwindSafe(|| pdfium_component::uninstall(root))) {
+        Ok(Ok(message)) => {
+            write_out_buf(out_msg_utf8, message.into_bytes());
+            AsakoStatus::Ok
+        }
+        Ok(Err(error)) => {
+            write_out_buf(out_msg_utf8, error.to_string().into_bytes());
+            AsakoStatus::Io
+        }
+        Err(_) => {
+            write_out_buf(
+                out_msg_utf8,
+                b"PDFium component uninstall panicked".to_vec(),
+            );
+            AsakoStatus::Internal
+        }
     }
 }
 
@@ -1364,9 +1431,9 @@ mod builtin_decode_tests {
     use std::io::Write;
 
     const RED_AVIF: &[u8] =
-        include_bytes!("../../Asako-View-1.13.3/crates/asakoview-image/src/fixtures/red.avif");
+        include_bytes!("../../Asako-View-1.14.0/crates/asakoview-image/src/fixtures/red.avif");
     const RED_JXL: &[u8] =
-        include_bytes!("../../Asako-View-1.13.3/crates/asakoview-image/src/fixtures/red.jxl");
+        include_bytes!("../../Asako-View-1.14.0/crates/asakoview-image/src/fixtures/red.jxl");
 
     fn assert_red_16x8(bytes: &[u8]) {
         let (bgra, width, height) = decode_preview_bgra_impl(bytes, 64).unwrap();

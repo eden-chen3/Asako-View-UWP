@@ -109,6 +109,15 @@ namespace winrt::Asako_View_UWP::implementation
         s->immersiveBottomBars.clear();
         s->hostHidTopBars = false;
         s->hostHidBottomBars = false;
+        s->readingBottomBar = nullptr;
+        s->bottomPageButton = nullptr;
+        s->bottomPageInfoText = nullptr;
+        s->bottomPageInput = nullptr;
+        s->bottomBarLockButton = nullptr;
+        s->bottomBarExpandHandle = nullptr;
+        s->topPageButton = nullptr;
+        s->topPageText = nullptr;
+        s->topPageInput = nullptr;
         const auto readingPalette = asako::BuildReadingPalette(m_palette, s->readingPaper);
 
         Grid layout;
@@ -1168,12 +1177,16 @@ namespace winrt::Asako_View_UWP::implementation
         Grid::SetRow(host, 1);
         layout.Children().Append(host);
 
-        // 1.13 bottom reading bar: estimated pages, jump box, zoom and fold.
+        // 1.14 floating reading HUD: estimated pages, jump box, zoom, pin and fold.
         Border bottom;
-        bottom.Background(asako::ThemeManager::Brush(m_palette.chrome));
+        bottom.Background(asako::ThemeManager::Brush(m_palette.elevated));
         bottom.BorderBrush(asako::ThemeManager::Brush(m_palette.line));
-        bottom.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
+        bottom.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        bottom.CornerRadius(CornerRadiusHelper::FromUniformRadius(12));
         bottom.Padding(ThicknessHelper::FromLengths(14, 4, 14, 4));
+        bottom.Margin(ThicknessHelper::FromLengths(10, 0, 10, 8));
+        bottom.HorizontalAlignment(HorizontalAlignment::Stretch);
+        bottom.VerticalAlignment(VerticalAlignment::Bottom);
 
         Grid bottomGrid;
         ColumnDefinition bc0; bc0.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
@@ -1197,7 +1210,7 @@ namespace winrt::Asako_View_UWP::implementation
         TextBlock pageText;
         pageText.FontSize(12.5);
         pageText.Foreground(asako::ThemeManager::Brush(m_palette.ink));
-        pageText.Text(L"‹ 1 / ~1 ›");
+        pageText.Text(L"‹ 1 / 约 1 ›");
         pageButton.Content(pageText);
         ToolTipService::SetToolTip(pageButton, box_value(L"点击输入页码或百分比（如 120 或 35%）；滚轮翻页"));
         pageButton.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
@@ -1213,7 +1226,8 @@ namespace winrt::Asako_View_UWP::implementation
             StepEbookPage(live, delta < 0 ? 1 : -1);
             e.Handled(true);
         });
-        s->ebookPageInfoText = pageText;
+        s->bottomPageInfoText = pageText;
+        s->bottomPageButton = pageButton;
         centerStack.Children().Append(pageButton);
 
         TextBox pageInput;
@@ -1237,7 +1251,7 @@ namespace winrt::Asako_View_UWP::implementation
                 e.Handled(true);
             }
         });
-        s->ebookPageInput = pageInput;
+        s->bottomPageInput = pageInput;
         centerStack.Children().Append(pageInput);
 
         auto zoomOutBtn = MakeToolbarButton(L"\uE738", L"", L"减小电子书倍率", m_palette);
@@ -1270,6 +1284,22 @@ namespace winrt::Asako_View_UWP::implementation
             zoomFlyout.Items().Append(item);
         }
         zoomButton.Flyout(zoomFlyout);
+        zoomFlyout.Opening([this, ws](IInspectable const&, IInspectable const&)
+        {
+            if (auto live = ws.lock())
+            {
+                live->bottomBarMenuHeld = true;
+                ApplyReaderBottomBarState(live);
+            }
+        });
+        zoomFlyout.Closed([this, ws](IInspectable const&, IInspectable const&)
+        {
+            if (auto live = ws.lock())
+            {
+                live->bottomBarMenuHeld = false;
+                ApplyReaderBottomBarState(live);
+            }
+        });
         ToolTipService::SetToolTip(zoomButton, box_value(L"常用倍率"));
         centerStack.Children().Append(zoomButton);
 
@@ -1281,18 +1311,34 @@ namespace winrt::Asako_View_UWP::implementation
         centerStack.Children().Append(zoomInBtn);
         bottomGrid.Children().Append(centerStack);
 
-        auto bottomFoldBtn = MakeToolbarButton(L"\uE70D", L"", L"收起底栏（鼠标移至底部即可展开）", m_palette);
-        bottomFoldBtn.HorizontalAlignment(HorizontalAlignment::Right);
+        StackPanel rightStack;
+        rightStack.Orientation(Orientation::Horizontal);
+        rightStack.Spacing(2);
+        rightStack.HorizontalAlignment(HorizontalAlignment::Right);
+        rightStack.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(rightStack, 2);
+
+        Button lockBtn = MakeToolbarButton(L"\uE72E", L"", L"", m_palette);
+        s->bottomBarLockButton = lockBtn;
+        UpdateReaderHudLockButton(s);
+        lockBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
+        {
+            if (auto live = ws.lock()) ToggleReaderHudPin(live);
+        });
+        rightStack.Children().Append(lockBtn);
+        auto bottomFoldBtn = MakeToolbarButton(L"\uE70D", L"", L"收起底栏（鼠标移至底部任意位置可展开）", m_palette);
         bottomFoldBtn.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
-            if (auto live = ws.lock()) SetEbookBottomFolded(live, true);
+            if (auto live = ws.lock()) SetReaderBottomFolded(live, true);
         });
-        Grid::SetColumn(bottomFoldBtn, 2);
-        bottomGrid.Children().Append(bottomFoldBtn);
+        rightStack.Children().Append(bottomFoldBtn);
+        bottomGrid.Children().Append(rightStack);
 
         bottom.Child(bottomGrid);
-        Grid::SetRow(bottom, 2);
+        Grid::SetRow(bottom, 1);
+        Canvas::SetZIndex(bottom, 20);
         layout.Children().Append(bottom);
+        s->readingBottomBar = bottom;
         s->immersiveBottomBars.push_back(bottom);
 
         // Independent jump box used while the bottom bar is folded (Ctrl+G).
@@ -1372,12 +1418,13 @@ namespace winrt::Asako_View_UWP::implementation
         ToolTipService::SetToolTip(expandHandle, box_value(L"展开底栏"));
         expandHandle.Click([this, ws](IInspectable const&, RoutedEventArgs const&)
         {
-            if (auto live = ws.lock()) SetEbookBottomFolded(live, false);
+            if (auto live = ws.lock()) SetReaderBottomFolded(live, false);
         });
         Grid::SetRow(expandHandle, 1);
         layout.Children().Append(expandHandle);
-        s->ebookBottomExpandHandle = expandHandle;
+        s->bottomBarExpandHandle = expandHandle;
 
+        bar.Children().Append(BuildTopPageCounter(s));
         auto immersiveBtn = MakeToolbarButton(L"", L"沉浸", L"沉浸全屏 (Ctrl+Shift+F11)", m_palette);
         immersiveBtn.Click([this](IInspectable const&, RoutedEventArgs const&) { ToggleImmersiveFullscreen(); });
         bar.Children().Append(immersiveBtn);
@@ -1594,33 +1641,50 @@ namespace winrt::Asako_View_UWP::implementation
     void MainPage::UpdateEbookBottomBar(std::shared_ptr<TabSession> const& s)
     {
         if (!s) return;
-        if (s->ebookPageInfoText)
+        EnsureEbookPageIndex(s);
+        const uint32_t current = CurrentEbookPage(s);
+        const uint32_t total = std::max<uint32_t>(1, s->ebookTotalPages);
+        if (s->bottomPageInfoText)
         {
-            EnsureEbookPageIndex(s);
-            const uint32_t current = CurrentEbookPage(s);
-            const uint32_t total = std::max<uint32_t>(1, s->ebookTotalPages);
-            s->ebookPageInfoText.Text(L"‹ " + std::to_wstring(current) + L" / ~" + std::to_wstring(total) + L" ›");
+            s->bottomPageInfoText.Text(L"‹ " + std::to_wstring(current) + L" / 约 " + std::to_wstring(total) + L" ›");
         }
         if (s->ebookZoomText)
         {
             s->ebookZoomText.Text(std::to_wstring(static_cast<int>(std::lround(s->ebookZoom * 100.0))) + L"%");
         }
+        UpdateTopPageCounter(s);
+        const int pageKey = static_cast<int>(current);
+        if (s->bottomBarPulsePageKey >= 0 && s->bottomBarPulsePageKey != pageKey)
+            PulseReaderBottomBar(s);
+        s->bottomBarPulsePageKey = pageKey;
     }
 
     void MainPage::ShowEbookPageInput(std::shared_ptr<TabSession> const& s, bool show)
     {
         if (!s) return;
+        if (s->topPageInput) s->topPageInput.Visibility(Visibility::Collapsed);
+        UpdateTopPageCounter(s);
         // A folded bottom bar never pops back; Ctrl+G then uses the floating box.
         const bool floating = s->bottomBarFolded;
-        if (s->ebookPageInput)
+        if (s->bottomPageInput)
         {
-            s->ebookPageInput.Visibility(show && !floating ? Visibility::Visible : Visibility::Collapsed);
+            s->bottomPageInput.Visibility(show && !floating ? Visibility::Visible : Visibility::Collapsed);
+        }
+        if (s->bottomPageButton)
+        {
+            s->bottomPageButton.Visibility(show && !floating ? Visibility::Collapsed : Visibility::Visible);
         }
         if (s->ebookJumpHost)
         {
             s->ebookJumpHost.Visibility(show && floating ? Visibility::Visible : Visibility::Collapsed);
         }
-        auto input = floating ? s->ebookJumpInput : s->ebookPageInput;
+        const bool hold = show && !floating;
+        if (s->bottomBarPageHeld != hold)
+        {
+            s->bottomBarPageHeld = hold;
+            ApplyReaderBottomBarState(s);
+        }
+        auto input = floating ? s->ebookJumpInput : s->bottomPageInput;
         if (!input || !show) return;
         input.Text(L"");
         try
@@ -1634,7 +1698,9 @@ namespace winrt::Asako_View_UWP::implementation
     void MainPage::CommitEbookPageInput(std::shared_ptr<TabSession> const& s, std::wstring const& text)
     {
         if (!s) return;
+        if (s->topPageInput) s->topPageInput.Visibility(Visibility::Collapsed);
         ShowEbookPageInput(s, false);
+        UpdateTopPageCounter(s);
         std::wstring trimmed;
         for (wchar_t c : text)
         {
@@ -1706,26 +1772,6 @@ namespace winrt::Asako_View_UWP::implementation
         if (!s || s->path.empty()) return;
         if (!asako::AppPreferences::RememberFileZoom()) return;
         asako::AppPreferences::RememberFileZoom(s->path, asako::ZoomSlot::Reading, s->ebookZoom);
-    }
-
-    void MainPage::SetEbookBottomFolded(std::shared_ptr<TabSession> const& s, bool folded)
-    {
-        if (!s || s->bottomBarFolded == folded) return;
-        s->bottomBarFolded = folded;
-        s->ebookBottomNear = false;
-        ShowEbookPageInput(s, false);
-        ApplyEbookBottomFoldState(s);
-    }
-
-    void MainPage::ApplyEbookBottomFoldState(std::shared_ptr<TabSession> const& s)
-    {
-        if (!s) return;
-        if (s->ebookBottomExpandHandle)
-        {
-            const bool show = s->bottomBarFolded && s->ebookBottomNear && !m_immersiveFullscreen;
-            s->ebookBottomExpandHandle.Visibility(show ? Visibility::Visible : Visibility::Collapsed);
-        }
-        ApplyImmersiveBarsAndOverlays();
     }
 
     void MainPage::CollectEbookTextBlocks(std::shared_ptr<TabSession> const& s, Windows::UI::Xaml::DependencyObject const& node, int depth)

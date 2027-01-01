@@ -49,10 +49,58 @@ impl Edit {
     }
 }
 
+/// 稀疏前缀和：端点查询最多补数 4 KiB，即便整篇只有一行也不在绘制时遍历全文。
+/// 首尾均有哨兵，编辑只重数首尾残片和插入文本，后续检查点仅平移累计值。
+#[derive(Debug, Default, Clone, Copy)]
+struct Count {
+    byte: usize,
+    chars: usize,
+    han: usize,
+}
+impl Count {
+    fn advance(&mut self, part: &str) {
+        self.byte += part.len();
+        for ch in part.chars() {
+            self.chars += 1;
+            self.han += usize::from(crate::outline::is_han(ch));
+        }
+    }
+
+    fn update(points: &mut Vec<Self>, text: &str, old: Range<usize>, len: usize) {
+        // 连同相邻短片一起合并，避免每敲一个字就永久增加一个检查点。
+        let first = points
+            .partition_point(|p| p.byte < old.start)
+            .saturating_sub(1);
+        let last = points
+            .partition_point(|p| p.byte <= old.end)
+            .min(points.len() - 1);
+        let previous = points[last];
+        let end = previous.byte - old.len() + len;
+        let mut at = points[first];
+        let mut patch = vec![];
+        while at.byte < end {
+            // 把余量均摊给剩余片段。若每次都切满 4 KiB，连续在文首输入
+            // 会在第一个检查点后堆出大量只有一个字的碎片。
+            let remaining = end - at.byte;
+            let n = remaining.div_ceil(4096);
+            let next = text.floor_char_boundary(at.byte + remaining.div_ceil(n));
+            at.advance(&text[at.byte..next]);
+            patch.push(at);
+        }
+        for p in &mut points[last + 1..] {
+            p.byte = p.byte - previous.byte + at.byte;
+            p.chars = p.chars - previous.chars + at.chars;
+            p.han = p.han - previous.han + at.han;
+        }
+        points.splice(first + 1..last + 1, patch);
+    }
+}
+
 #[derive(Debug)]
 pub struct TextBuffer {
     text: Arc<String>,
     lines: Vec<Line>,
+    counts: Option<Vec<Count>>,
     pub(crate) mixed: Option<(LineEnding, MixedEndings)>,
     revision: u64,
     saved_revision: u64,
@@ -79,6 +127,7 @@ impl TextBuffer {
         Self {
             text: Arc::new(text),
             lines,
+            counts: None,
             mixed: None,
             revision: 0,
             saved_revision: 0,
@@ -97,6 +146,34 @@ impl TextBuffer {
                 utf16,
             })
         })
+    }
+    /// 只给可编辑 Markdown 建索引，不给普通文本、代码或电子书增加每行开销。
+    pub fn index_counts(&mut self, enabled: bool) {
+        if !enabled {
+            self.counts = None;
+        } else if self.counts.is_none() {
+            let mut points = vec![Count::default()];
+            Count::update(&mut points, &self.text, 0..0, self.text.len());
+            self.counts = Some(points);
+        }
+    }
+    /// 返回原始 UTF-8 两个边界之间的 Unicode 标量与汉字数，不复制选区。
+    pub fn counts(&self, range: Range<usize>) -> (usize, usize) {
+        let prefix = |end: usize| {
+            let mut base = Count::default();
+            if let Some(points) = &self.counts {
+                base = points[points.partition_point(|p| p.byte <= end) - 1];
+            }
+            base.advance(&self.text[base.byte..end]);
+            base
+        };
+        if self.counts.is_none() {
+            let mut n = Count::default();
+            n.advance(&self.text[range]);
+            return (n.chars, n.han);
+        }
+        let (a, b) = (prefix(range.start), prefix(range.end));
+        (b.chars - a.chars, b.han - a.han)
     }
     pub fn text(&self) -> &str {
         &self.text
@@ -212,7 +289,10 @@ impl TextBuffer {
         let trailing = self.lines.len() - tail;
         self.lines
             .splice(first..tail, Self::starts(inserted, start));
-        Arc::make_mut(&mut self.text).replace_range(range, inserted);
+        Arc::make_mut(&mut self.text).replace_range(range.clone(), inserted);
+        if let Some(points) = &mut self.counts {
+            Count::update(points, &self.text, range, inserted.len());
+        }
         // 每个非首行的行起点，对应它前面的一个换行。撤销用原记录，新增默认沿用首行。
         let added = self.lines.len() - trailing - first;
         if (first != tail || added != 0)
@@ -926,4 +1006,34 @@ fn cursor_preserves_global_ordinals_and_cross_line_hits() {
     let mut ids = vec![];
     a.lower_bound(2).visit_row(2..3, |n, _| ids.push(n));
     assert_eq!(ids, [0, 1, 2]);
+}
+
+#[test]
+fn sparse_counts_follow_multibyte_edits_and_history() {
+    let mut b = TextBuffer::new(&"好🌕a\n".repeat(3600));
+    b.index_counts(true);
+    let check = |b: &TextBuffer| {
+        for r in [
+            0..b.text().len(),
+            b.text().floor_char_boundary(4097)..b.text().floor_char_boundary(16385),
+        ] {
+            let n = crate::statistics(&b.text()[r.clone()]);
+            assert_eq!(b.counts(r), (n.chars, n.han));
+        }
+    };
+    check(&b);
+    for _ in 0..100 {
+        b.replace(0..0, "日");
+    }
+    assert!(b.counts.as_ref().unwrap().len() < 20);
+    b.replace(300..9300, "简体ABC");
+    check(&b);
+    b.undo();
+    check(&b);
+    b.redo();
+    check(&b);
+    b.replace(0..b.text().len(), "");
+    check(&b);
+    b.replace(0..0, "你好");
+    check(&b);
 }

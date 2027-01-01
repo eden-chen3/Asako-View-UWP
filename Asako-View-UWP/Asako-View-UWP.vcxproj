@@ -127,6 +127,7 @@
     <ClInclude Include="Core\TextEncoding.h" />
     <ClInclude Include="Core\MarkdownRenderer.h" />
     <ClInclude Include="Core\PdfEngine.h" />
+    <ClInclude Include="Core\PdfiumComponent.h" />
     <ClInclude Include="Core\AppPreferences.h" />
     <ClInclude Include="Core\RustFfi.h" />
     <ClInclude Include="Native\asakoview_ffi.h" />
@@ -168,6 +169,7 @@
     <ClCompile Include="Core\TextEncoding.cpp" />
     <ClCompile Include="Core\MarkdownRenderer.cpp" />
     <ClCompile Include="Core\PdfEngine.cpp" />
+    <ClCompile Include="Core\PdfiumComponent.cpp" />
     <ClCompile Include="Core\RustFfi.cpp" />
     <ClCompile Include="Views\PdfView.cpp" />
     <ClCompile Include="Views\ImageView.cpp" />
@@ -192,11 +194,6 @@
     <Image Include="Assets\Wide310x150Logo.scale-200.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(Platform)'=='x64'">
-    <Content Include="Vendor\pdfium\x64\pdfium.dll">
-      <Link>pdfium.dll</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <DeploymentContent>true</DeploymentContent>
-    </Content>
     <Content Include="..\rust-ffi\target\release\asakoview_ffi.dll">
       <Link>asakoview_ffi.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

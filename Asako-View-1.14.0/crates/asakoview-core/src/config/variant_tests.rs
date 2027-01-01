@@ -1074,3 +1074,117 @@ fn clearing_last_manual_slot_is_order_independent() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn tree_width_migrates_clamps_and_merges_by_scope() -> Result<()> {
+    assert_eq!(WindowPrefs::default().tree_width, 268);
+    assert_eq!(toml::from_str::<WindowPrefs>("")?.tree_width, 268);
+    let mut c: AppConfig = toml::from_str(
+        r#"
+        tree_width = 345
+        [[workspaces]]
+        name = "旧目录"
+        paths = []
+        [workspaces.prefs]
+        "#,
+    )?;
+    let scope = Some("旧目录");
+    let key = "tree_width";
+    c.normalize()?;
+    assert_eq!(c.prefs(scope).tree_width, 345);
+    assert!(!c.is_overridden(scope, key));
+    c.add_workspace("新目录", vec![]);
+    c.set_leaf(None, key, 12)?;
+    assert_eq!(c.prefs(scope).tree_width, 200);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prefs.toml");
+    c.save(&path)?;
+    let base = AppConfig::load(&path)?;
+    // 两份旧快照分别写母版和工作区；第二次保存不能带回已过期的母版。
+    let mut ordinary = base.clone();
+    ordinary.set_leaf(None, key, 375)?;
+    ordinary.merge_save(&base, &path)?;
+    let mut named = base.clone();
+    named.set_leaf(scope, key, 512)?;
+    named.merge_save(&base, &path)?;
+    let mut merged = AppConfig::load(&path)?;
+    assert_eq!(merged.prefs(None).tree_width, 375);
+    assert_eq!(merged.prefs(Some("新目录")).tree_width, 375);
+    assert_eq!(merged.prefs(scope).tree_width, 480);
+    assert!(merged.is_overridden(scope, key));
+    merged.clear_override(scope, key)?;
+    merged.set_leaf(None, key, 302)?;
+    merged.save(&path)?;
+    let reloaded = AppConfig::load(&path)?;
+    assert!(!reloaded.is_overridden(scope, key));
+    assert_eq!(reloaded.prefs(scope).tree_width, 302);
+    Ok(())
+}
+
+#[test]
+fn reading_bars_defaults_migration_and_sparse_merge() -> Result<()> {
+    let flags = |p: &WindowPrefs| {
+        [
+            p.show_hud_on_page_change,
+            p.pdf_hud_pinned,
+            p.ebook_hud_pinned,
+            p.show_toolbar_page_counter,
+        ]
+    };
+    let defaults = [false, false, false, true];
+    let keys = [
+        "show_hud_on_page_change",
+        "pdf_hud_pinned",
+        "ebook_hud_pinned",
+        "show_toolbar_page_counter",
+    ];
+    assert_eq!(flags(&WindowPrefs::default()), defaults);
+    assert_eq!(flags(&toml::from_str::<WindowPrefs>("")?), defaults);
+    let mut c: AppConfig = toml::from_str(
+        r#"
+        show_hud_on_page_change = true
+        pdf_hud_pinned = true
+        ebook_hud_pinned = true
+        show_toolbar_page_counter = false
+        [[workspaces]]
+        name = "继承"
+        paths = []
+        [workspaces.prefs]
+        [[workspaces]]
+        name = "静默"
+        paths = []
+        [workspaces.prefs]
+        show_hud_on_page_change = false
+    "#,
+    )?;
+    let scope = Some("继承");
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("prefs.toml");
+    c.save(&path)?;
+    assert!(!std::fs::read_to_string(&path)?.contains("legacy_missing_auto_hud"));
+    c = AppConfig::load(&path)?;
+    assert_eq!(flags(c.prefs(scope)), defaults.map(|v| !v));
+    assert!(!c.prefs(Some("静默")).show_hud_on_page_change);
+    assert!(keys.iter().all(|k| !c.is_overridden(scope, k)));
+    let base = c.clone();
+    // 两个窗口从同一快照写不同叶子；后保存者不能抹去先保存者的锁。
+    let mut other = base.clone();
+    for (i, key) in keys.iter().enumerate() {
+        let writer = if i % 2 == 0 { &mut c } else { &mut other };
+        writer.set_leaf(scope, key, defaults[i])?;
+    }
+    c.merge_save(&base, &path)?;
+    other.merge_save(&base, &path)?;
+    let mut merged = AppConfig::load(&path)?;
+    assert_eq!(flags(merged.prefs(scope)), defaults);
+    assert_eq!(flags(&merged), defaults.map(|v| !v));
+    for key in keys {
+        assert!(merged.is_overridden(scope, key));
+        merged.clear_override(scope, key)?;
+    }
+    assert_eq!(flags(merged.prefs(scope)), flags(&merged));
+    merged.set_leaf(None, keys[0], false)?;
+    merged.save(&path)?;
+    assert!(!AppConfig::load(&path)?.prefs(scope).show_hud_on_page_change);
+    Ok(())
+}

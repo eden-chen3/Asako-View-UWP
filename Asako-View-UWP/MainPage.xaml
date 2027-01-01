@@ -134,7 +134,7 @@
             </Border>
             <Border x:Name="VerticalTabsDivider" Grid.Column="1" Width="1" Visibility="Collapsed" />
 
-            <Grid Grid.Column="2">
+            <Grid x:Name="WorkbenchGrid" Grid.Column="2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="SidebarCol" Width="0" />
                     <ColumnDefinition x:Name="SidebarDividerCol" Width="0" />
@@ -180,6 +180,13 @@
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="FileTreeSearchResultsList" Spacing="2" Padding="4,0,4,12" />
                 </ScrollViewer>
+                <Border x:Name="SidebarResizeIndicator" Grid.RowSpan="3" Width="2"
+                        HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                        IsHitTestVisible="False" Visibility="Collapsed" Canvas.ZIndex="21" />
+                <Border x:Name="SidebarResizeGrip" Grid.RowSpan="3" Width="6"
+                        HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                        Background="Transparent" Canvas.ZIndex="22"
+                        ToolTipService.ToolTip="拖动调整文件树宽度，双击复位 268px" />
             </Grid>
 
             <Border x:Name="SidebarDivider" Grid.Column="1" Width="1" Visibility="Collapsed" />

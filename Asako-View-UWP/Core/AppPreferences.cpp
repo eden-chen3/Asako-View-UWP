@@ -28,6 +28,14 @@ namespace asako
         constexpr wchar_t const* kKeyPictureBoundaryHint = L"PictureBoundaryHint";
         constexpr wchar_t const* kKeyEscapeAction = L"EscapeAction";
         constexpr wchar_t const* kKeyImmersiveBottomBarHover = L"ImmersiveBottomBarHover";
+        constexpr wchar_t const* kKeyShowHudOnPageChange = L"ShowHudOnPageChange";
+        constexpr wchar_t const* kKeyPdfHudPinned = L"PdfHudPinned";
+        constexpr wchar_t const* kKeyEbookHudPinned = L"EbookHudPinned";
+        constexpr wchar_t const* kKeyShowToolbarPageCounter = L"ShowToolbarPageCounter";
+        constexpr wchar_t const* kKeyFileTreeWidth = L"FileTreeWidth";
+        constexpr double kFileTreeWidthDefault = 268.0;
+        constexpr double kFileTreeWidthMin = 200.0;
+        constexpr double kFileTreeWidthMax = 480.0;
         constexpr wchar_t const* kKeyRememberWindowSize = L"RememberWindowSize";
         constexpr wchar_t const* kKeySavedWindowWidth = L"SavedWindowWidth";
         constexpr wchar_t const* kKeySavedWindowHeight = L"SavedWindowHeight";
@@ -1017,6 +1025,57 @@ namespace asako
         SaveBool(kKeyImmersiveBottomBarHover, value);
     }
 
+    bool AppPreferences::ShowHudOnPageChange()
+    {
+        return LoadBool(kKeyShowHudOnPageChange, false);
+    }
+
+    void AppPreferences::SaveShowHudOnPageChange(bool value)
+    {
+        SaveBool(kKeyShowHudOnPageChange, value);
+    }
+
+    bool AppPreferences::PdfHudPinned()
+    {
+        return LoadBool(kKeyPdfHudPinned, false);
+    }
+
+    void AppPreferences::SavePdfHudPinned(bool value)
+    {
+        SaveBool(kKeyPdfHudPinned, value);
+    }
+
+    bool AppPreferences::EbookHudPinned()
+    {
+        return LoadBool(kKeyEbookHudPinned, false);
+    }
+
+    void AppPreferences::SaveEbookHudPinned(bool value)
+    {
+        SaveBool(kKeyEbookHudPinned, value);
+    }
+
+    bool AppPreferences::ShowToolbarPageCounter()
+    {
+        return LoadBool(kKeyShowToolbarPageCounter, true);
+    }
+
+    void AppPreferences::SaveShowToolbarPageCounter(bool value)
+    {
+        SaveBool(kKeyShowToolbarPageCounter, value);
+    }
+
+    double AppPreferences::FileTreeWidth()
+    {
+        return std::clamp(LoadDouble(kKeyFileTreeWidth, kFileTreeWidthDefault),
+            kFileTreeWidthMin, kFileTreeWidthMax);
+    }
+
+    void AppPreferences::SaveFileTreeWidth(double width)
+    {
+        SaveDouble(kKeyFileTreeWidth, std::clamp(width, kFileTreeWidthMin, kFileTreeWidthMax));
+    }
+
     bool AppPreferences::RememberWindowSize()
     {
         return LoadBool(kKeyRememberWindowSize, false);
@@ -1109,6 +1168,11 @@ namespace asako
         SavePictureBoundaryHint(true);
         SaveReaderEscapeAction(EscapeAction::CloseTabOrWindow);
         SaveImmersiveBottomBarHover(true);
+        SaveShowHudOnPageChange(false);
+        SavePdfHudPinned(false);
+        SaveEbookHudPinned(false);
+        SaveShowToolbarPageCounter(true);
+        SaveFileTreeWidth(kFileTreeWidthDefault);
         SaveRememberWindowSize(false);
         SaveImageHoverThumbnail(true);
         SaveImageBackground(ImageBackgroundPreference{});

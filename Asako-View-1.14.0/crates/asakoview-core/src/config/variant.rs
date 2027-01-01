@@ -131,6 +131,8 @@ pub struct WorkspaceState {
     legacy_missing_paper: bool,
     #[serde(skip)]
     legacy_has_escape: bool,
+    #[serde(skip)]
+    legacy_missing_auto_hud: bool,
     /// 仅用于旧接口：返回 &mut 之前无法知道调用者会写什么，首次读取时才
     /// 物化最新视图。只读缓存随配置快照共享，下一次写入即失效。
     #[serde(skip)]
@@ -354,6 +356,7 @@ impl Snapshot {
 impl WindowPrefs {
     pub fn normalize(&mut self) {
         self.tabs.normalize();
+        self.tree_width = self.tree_width.clamp(TREE_WIDTH_MIN, TREE_WIDTH_MAX);
         self.reading_margin_pct = self.reading_margin_pct.min(35);
         if self.keep_open_files {
             self.last_session.normalize();
@@ -447,6 +450,11 @@ impl<'de> Deserialize<'de> for Workspace {
         let legacy_has_escape = data.prefs.as_ref().is_some_and(|p| {
             p.get("escape_action").is_some() || p.pointer("/pictures/escape_action").is_some()
         });
+        let legacy_missing_auto_hud = legacy
+            && data
+                .prefs
+                .as_ref()
+                .is_none_or(|p| p.get("show_hud_on_page_change").is_none());
         let mut prefs = if legacy {
             data.prefs
                 .map(serde_json::from_value)
@@ -473,6 +481,7 @@ impl<'de> Deserialize<'de> for Workspace {
             legacy,
             legacy_missing_paper,
             legacy_has_escape,
+            legacy_missing_auto_hud,
             ..Default::default()
         };
         Ok(Self {
@@ -540,7 +549,16 @@ impl Workspace {
             self.prefs.extension_bar = ordinary.extension_bar;
             self.prefs.extension_bar_side = ordinary.extension_bar_side;
             self.prefs.tabs = ordinary.tabs;
+            // 旧全量工作区没有树宽。差分前回填母版，避免把缺键补出的 268 固化成覆盖。
+            self.prefs.tree_width = ordinary.tree_width;
             self.prefs.fullscreen_bottom_bar_hover = ordinary.fullscreen_bottom_bar_hover;
+            // 新字段不存在于旧全量格式；翻页开关则仅在确实缺键时跟随母版。
+            self.prefs.pdf_hud_pinned = ordinary.pdf_hud_pinned;
+            self.prefs.ebook_hud_pinned = ordinary.ebook_hud_pinned;
+            self.prefs.show_toolbar_page_counter = ordinary.show_toolbar_page_counter;
+            if self.legacy_missing_auto_hud {
+                self.prefs.show_hud_on_page_change = ordinary.show_hud_on_page_change;
+            }
             if !self.legacy_has_escape {
                 self.prefs.escape_action = ordinary.escape_action;
             }

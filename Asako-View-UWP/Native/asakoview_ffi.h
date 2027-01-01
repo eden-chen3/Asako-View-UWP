@@ -1,12 +1,16 @@
 #pragma once
 
 // ============================================================================
-// AsakoView UWP <-> Rust Core FFI Contract (ABI v12)
+// AsakoView UWP <-> Rust Core FFI Contract (ABI v13)
 // ----------------------------------------------------------------------------
 // Loaded dynamically at runtime via LoadPackagedLibrary(L"asakoview_ffi.dll", 0)
 // so the UWP shell works seamlessly on x64 and gracefully falls back if the DLL
 // is absent on an unbuilt architecture (e.g. ARM64 during early dev).
 //
+// ABI v13 adds:
+//   - asako_pdfium_install_component / asako_pdfium_uninstall_component
+//     (1.14 on-demand PDFium component download, archive/DLL SHA-256 check,
+//     and app-local installation under LocalFolder\components\pdfium)
 // ABI v12 adds:
 //   - asako_pdf_build_docx (text-block container -> minimal DOCX; used by
 //     the PDF "导出文本" Word target)
@@ -70,6 +74,13 @@ typedef struct AsakoUwpHostCallbacks
     int32_t (*protect_bytes)(void* user_data, const uint8_t* data, size_t len, AsakoBuffer* out_protected);
     int32_t (*unprotect_bytes)(void* user_data, const uint8_t* data, size_t len, AsakoBuffer* out_plain);
 } AsakoUwpHostCallbacks;
+
+#if defined(__cplusplus)
+// The UWP shell loads these optional exports by name from asakoview_ffi.dll.
+// They are declared here for documentation and offline tooling.
+AsakoStatus asako_pdfium_install_component(const uint8_t* components_root_utf8, size_t len, AsakoBuffer* out_message);
+AsakoStatus asako_pdfium_uninstall_component(const uint8_t* components_root_utf8, size_t len, AsakoBuffer* out_message);
+#endif
 
 #ifdef __cplusplus
 }

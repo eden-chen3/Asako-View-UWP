@@ -72,8 +72,10 @@ namespace asako
         fnBuildPdfDocx = reinterpret_cast<FnBuildPdfDocx>(load("asako_pdf_build_docx"));
         fnPsdLayers = reinterpret_cast<FnPsdLayers>(load("asako_image_psd_layers_json"));
         fnPsdRender = reinterpret_cast<FnPsdRender>(load("asako_image_psd_render_bgra"));
-        fnGalleryFetch = reinterpret_cast<FnGalleryFetch>(load("asako_plugin_gallery_fetch"));
-        fnPluginInit = reinterpret_cast<FnPluginInit>(load("asako_plugin_init_host"));
+fnGalleryFetch = reinterpret_cast<FnGalleryFetch>(load("asako_plugin_gallery_fetch"));
+fnPdfiumInstall = reinterpret_cast<FnPdfiumComponent>(load("asako_pdfium_install_component"));
+fnPdfiumUninstall = reinterpret_cast<FnPdfiumComponent>(load("asako_pdfium_uninstall_component"));
+fnPluginInit = reinterpret_cast<FnPluginInit>(load("asako_plugin_init_host"));
         fnPluginShutdown = reinterpret_cast<FnPluginShutdown>(load("asako_plugin_shutdown_host"));
         fnPluginScan = reinterpret_cast<FnOutJson>(load("asako_plugin_scan_json"));
         fnPluginRunCmd = reinterpret_cast<FnRunCmd>(load("asako_plugin_run_command"));
@@ -614,6 +616,42 @@ namespace asako
         }
         if (!result.ok && result.error.empty()) result.error = "图集图片抓取失败";
         return result;
+    }
+
+    std::pair<bool, std::string> RustFfi::InstallPdfiumComponent(std::string_view componentsRootUtf8)
+    {
+        if (componentsRootUtf8.empty() || !EnsureLoaded() || !fnPdfiumInstall)
+            return { false, "PDFium 组件安装接口不可用（asakoview_ffi.dll 过旧或未加载）" };
+        AsakoBuffer out{};
+        AsakoStatus st = fnPdfiumInstall(
+            reinterpret_cast<const uint8_t*>(componentsRootUtf8.data()),
+            componentsRootUtf8.size(), &out);
+        std::string message;
+        if (out.ptr)
+        {
+            message.assign(reinterpret_cast<const char*>(out.ptr), out.len);
+            fnFreeBuffer(out);
+        }
+        if (message.empty()) message = st == ASAKO_OK ? "PDFium 组件已安装" : "PDFium 组件安装失败";
+        return { st == ASAKO_OK, message };
+    }
+
+    std::pair<bool, std::string> RustFfi::UninstallPdfiumComponent(std::string_view componentsRootUtf8)
+    {
+        if (componentsRootUtf8.empty() || !EnsureLoaded() || !fnPdfiumUninstall)
+            return { false, "PDFium 组件卸载接口不可用（asakoview_ffi.dll 过旧或未加载）" };
+        AsakoBuffer out{};
+        AsakoStatus st = fnPdfiumUninstall(
+            reinterpret_cast<const uint8_t*>(componentsRootUtf8.data()),
+            componentsRootUtf8.size(), &out);
+        std::string message;
+        if (out.ptr)
+        {
+            message.assign(reinterpret_cast<const char*>(out.ptr), out.len);
+            fnFreeBuffer(out);
+        }
+        if (message.empty()) message = st == ASAKO_OK ? "PDFium 组件已卸载" : "PDFium 组件卸载失败";
+        return { st == ASAKO_OK, message };
     }
 
     bool RustFfi::InitPluginHost(std::string_view localPluginsDirUtf8, const AsakoUwpHostCallbacks* callbacks)

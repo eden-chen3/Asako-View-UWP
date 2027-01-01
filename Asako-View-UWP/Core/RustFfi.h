@@ -94,8 +94,11 @@ namespace asako
         FfiBytesResult BuildImagePdf(const std::vector<uint8_t>& pagesContainer);
         // Builds a minimal DOCX from the ASKODOC1 text-block container.
         FfiBytesResult BuildPdfDocx(const std::vector<uint8_t>& blocksContainer);
-        // asakoview-plugin open_gallery: HTTPS-only image fetch (≤32 MiB, 3 redirects, 45 s).
-        FfiBytesResult FetchGalleryImage(std::string_view urlUtf8, std::string_view headersJsonUtf8, std::string_view proxyUtf8);
+// asakoview-plugin open_gallery: HTTPS-only image fetch (≤32 MiB, 3 redirects, 45 s).
+FfiBytesResult FetchGalleryImage(std::string_view urlUtf8, std::string_view headersJsonUtf8, std::string_view proxyUtf8);
+// 1.14 optional PDFium component installed under the app-local components folder.
+std::pair<bool, std::string> InstallPdfiumComponent(std::string_view componentsRootUtf8);
+std::pair<bool, std::string> UninstallPdfiumComponent(std::string_view componentsRootUtf8);
 
         // AppContainer-safe Rhai plugin runtime & GitHub market
         bool InitPluginHost(std::string_view localPluginsDirUtf8, const AsakoUwpHostCallbacks* callbacks);
@@ -142,7 +145,8 @@ namespace asako
         using FnBuildPdfDocx = AsakoStatus(__cdecl*)(const uint8_t*, size_t, AsakoBuffer*);
         using FnPsdLayers = AsakoStatus(__cdecl*)(const uint8_t*, size_t, AsakoBuffer*);
         using FnPsdRender = AsakoStatus(__cdecl*)(const uint8_t*, size_t, const uint8_t*, size_t, uint32_t, AsakoBuffer*, uint32_t*, uint32_t*, uint32_t*);
-        using FnGalleryFetch = AsakoStatus(__cdecl*)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, AsakoBuffer*);
+using FnGalleryFetch = AsakoStatus(__cdecl*)(const uint8_t*, size_t, const uint8_t*, size_t, const uint8_t*, size_t, AsakoBuffer*);
+using FnPdfiumComponent = AsakoStatus(__cdecl*)(const uint8_t*, size_t, AsakoBuffer*);
         using FnPluginInit = AsakoStatus(__cdecl*)(const char*, const AsakoUwpHostCallbacks*);
         using FnPluginShutdown = void(__cdecl*)();
         using FnOutJson = AsakoStatus(__cdecl*)(AsakoBuffer*);
@@ -173,7 +177,9 @@ namespace asako
         FnBuildPdfDocx fnBuildPdfDocx = nullptr;
         FnPsdLayers fnPsdLayers = nullptr;
         FnPsdRender fnPsdRender = nullptr;
-        FnGalleryFetch fnGalleryFetch = nullptr;
+FnGalleryFetch fnGalleryFetch = nullptr;
+FnPdfiumComponent fnPdfiumInstall = nullptr;
+FnPdfiumComponent fnPdfiumUninstall = nullptr;
         FnPluginInit fnPluginInit = nullptr;
         FnPluginShutdown fnPluginShutdown = nullptr;
         FnOutJson fnPluginScan = nullptr;
